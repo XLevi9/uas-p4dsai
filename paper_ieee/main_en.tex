@@ -1,0 +1,452 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english]{babel}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../figures_en/}}
+
+\begin{document}
+
+\title{Evaluating Random Forest, Support Vector Machine, and Probability Calibration for University Dropout Classification}
+
+\author{
+\IEEEauthorblockN{Muhammad Ichsan}
+\IEEEauthorblockA{\textit{Master's Program in Artificial Intelligence}\\
+\textit{Faculty of Mathematics and Natural Sciences}\\
+\textit{Universitas Syiah Kuala}\\
+Banda Aceh, Indonesia\\
+Student ID: 260820701100007}
+\and
+\IEEEauthorblockN{Oky Askal}
+\IEEEauthorblockA{\textit{Master's Program in Artificial Intelligence}\\
+\textit{Faculty of Mathematics and Natural Sciences}\\
+\textit{Universitas Syiah Kuala}\\
+Banda Aceh, Indonesia\\
+Student ID: 260820701100009}
+}
+
+\maketitle
+
+\begin{abstract}
+We adapt the Support Vector Machine (SVM) grid-search and voting ensemble workflow of Hallee and Khomtchouk (2023) to a university dropout dataset prepared with the preprocessing and Propensity Score Matching (PSM) protocol of Romero and Liao (2025). After replicating both source studies on their original datasets (3,395 cleaned student records and 12,962 Codon Usage records), we evaluate all models on the same 679 student test records. Baseline Random Forest (RF) reaches 0.9028 accuracy and 0.9569 ROC-AUC, yet misses 47 of 253 dropout cases (recall 0.8142). Transferred Linear SVM achieves 0.8999 accuracy, 0.9525 ROC-AUC, and the best probability calibration (Brier score 0.0724). Applying balanced class weights with leak-free Out-of-Fold (OOF) threshold tuning raises Dropout Recall to 0.8735 (32 missed cases) without a statistically significant change in overall accuracy (McNemar $p > 0.05$), though balanced weighting worsens RF calibration. Across stress tests, first-semester grades are required for high accuracy, scholarship holders show high subgroup accuracy (93\%) alongside low RF recall (0.5833), and a Soft-Voting Ensemble reaches 0.9220 recall on four held-out degree programs.
+\end{abstract}
+
+\begin{IEEEkeywords}
+student dropout, Random Forest, Support Vector Machine, Propensity Score Matching, probability calibration, threshold optimization, soft voting
+\end{IEEEkeywords}
+
+\section{Introduction}
+Student attrition imposes direct academic and financial costs on universities and students alike~\cite{romero2025,martins2021,realinho2022}. Early-warning systems aim to identify students at risk of leaving before withdrawal becomes irreversible, so institutions can offer advising or financial support in time. In practice, predictive performance depends on more than the choice of classifier. Feature availability across semesters, class imbalance between graduates and dropouts, probability calibration, and generalization across degree programs all affect whether a model is useful in an operational setting.
+
+Romero and Liao~\cite{romero2025} studied university dropout and scholarship effects using the Portuguese higher-education dataset~\cite{realinho2022}. They combined qualification grouping, correlation and Bonferroni screening, Propensity Score Matching (PSM) subclassification, and five classifiers including Random Forest (RF)~\cite{breiman2001}. In an unrelated biological domain, Hallee and Khomtchouk~\cite{hallee2023} evaluated Support Vector Machines (SVM)~\cite{cortes1995} with linear and Radial Basis Function (RBF) kernels across 64 codon frequencies and showed that combining diverse classifiers via voting ensembles improved accuracy over single models.
+
+When we reproduced the RF workflow of~\cite{romero2025} in Python, the baseline model achieved high precision (0.9156) and accuracy (0.9028) on the stratified test split, yet its Dropout Recall was 0.8142. Out of 253 actual dropout students in the test set, 47 went undetected. In an advising context, missing an at-risk student (a False Negative) carries a different operational consequence than issuing a precautionary warning (a False Positive). At the same time, adjusting decision thresholds or class weights can distort predicted probabilities and shift error rates across student subgroups~\cite{he2009,niculescu2005}.
+
+This study transfers the SVM tuning and ensemble strategy of Article B~\cite{hallee2023} to the preprocessed and PSM-weighted student dataset of Article A~\cite{romero2025}, and extends the evaluation to calibration, early-prediction stages, subgroup sensitivity, and unseen degree programs. Four research questions guide the analysis:
+\begin{enumerate}
+    \item How closely do Python replications match the published benchmarks of Article A~\cite{romero2025} and Article B~\cite{hallee2023} on their original datasets?
+    \item How does the transferred SVM workflow compare with Baseline RF on identical student splits and PSM weights, and can balanced class weighting, Out-of-Fold (OOF) threshold tuning, and Soft-Voting improve dropout recall without degrading overall accuracy?
+    \item How do balanced class weights and model choice affect probability calibration, Precision-Recall AUC, and Brier scores?
+    \item How stable are these models when second-semester grades are removed (early-prediction horizons), when evaluated within scholarship and attendance subgroups, and when tested on degree programs completely excluded from training?
+\end{enumerate}
+
+The present comparison cannot establish causal effects of scholarships or guarantee deployment safety in other institutions. Rather, it measures the predictive trade-offs, calibration behavior, and generalization limits of RF, SVM, and their ensemble under one controlled protocol.
+
+\section{Related Work}
+
+\subsection{Student Dropout Prediction and Covariate Balancing}
+Machine learning models for university dropout have been widely tested on administrative and academic records~\cite{martins2021,realinho2022,kemper2020,behr2020}. Martins et al.~\cite{martins2021} and Realinho et al.~\cite{realinho2022} compiled the Portuguese higher-education dataset used in this study, noting strong predictive signals from early academic credits and tuition payment status. Kemper et al.~\cite{kemper2020} compared logistic regression and decision trees on German university data, observing that exam results from the first semesters sharply improved prediction accuracy over enrollment-only demographics. Behr et al.~\cite{behr2020} similarly applied Random Forests~\cite{breiman2001} to national survey data and highlighted that early academic progress variables dominate feature importance rankings.
+
+Because observational student records mix socioeconomic background with financial aid assignment, Romero and Liao~\cite{romero2025} incorporated Propensity Score Matching (PSM)~\cite{rosenbaum1983,ho2011} prior to predictive modeling. As Austin~\cite{austin2011} notes, propensity score subclassification balances observed covariates between treated and control groups without discarding observations, though it cannot remove unmeasured confounding. In~\cite{romero2025}, PSM weights reduced covariate imbalance for scholarship holders before training RF and other classifiers. We adopt this exact preprocessing and PSM weighting pipeline as the fixed data foundation for our model comparison.
+
+\subsection{Class Imbalance, Probability Calibration, and Model Comparison}
+Student dropout datasets are typically imbalanced because graduates outnumber dropouts. He and Garcia~\cite{he2009} reviewed how standard classifiers trained under accuracy-oriented objectives tend to favor the majority class, lowering recall on the minority class. Two common remedies are cost-sensitive class weighting during training and post-hoc threshold tuning on validation probabilities. Saito and Rehmsmeier~\cite{saito2015} further showed that ROC-AUC can appear optimistic under class skew, whereas Precision-Recall curves and PR-AUC better reflect minority-class precision across recall levels. Grandini et al.~\cite{grandini2020} summarized how macro, micro, and class-specific metrics capture distinct aspects of classification performance.
+
+When predicted probabilities are used to rank students or select thresholds, calibration matters as much as discrimination. Brier~\cite{brier1950} introduced the mean squared error of probability forecasts, now known as the Brier score, to measure both sharpness and calibration. Niculescu-Mizil and Caruana~\cite{niculescu2005} demonstrated empirically that Random Forests often push predicted probabilities away from 0 and 1 due to variance across trees, whereas SVMs trained with Platt scaling~\cite{platt1999} map margin distances to well-calibrated probabilities via logistic regression. To test whether observed accuracy differences between two models on the same test set reflect systematic improvement or sampling variation, Dietterich~\cite{dietterich1998} recommended McNemar's test~\cite{mcnemar1947} on single train-test splits because it maintains a low Type I error rate. All models in this study are implemented in Scikit-learn~\cite{pedregosa2011}.
+
+\section{Source Studies and Reproduction}
+
+\subsection{Article A: Student Dropout Data and Random Forest Benchmark}
+Article A~\cite{romero2025} analyzes 4,424 student records with 36 attributes from a Portuguese higher-education institution~\cite{realinho2022}. The authors drop 794 \textit{Enrolled} records to form a binary target (\textit{Graduate} vs. \textit{Dropout}), remove ambiguous qualification codes (\{12, 34\}) to retain 3,395 records, map parental and previous education into seven ordered tiers, and apply correlation ($r \ge 0.80$) and Bonferroni-corrected screening to select 25 variables (24 predictors after using \textit{Inflation rate} inside PSM). They then apply 6-quantile PSM subclassification for \textit{Scholarship holder} ($T=1$) and tune Random Forest (500 trees) over $m_{\text{try}} \in \{2,4,6,8,16\}$. Table~\ref{tab:ref_papers} summarizes both source studies.
+
+\begin{table}[!t]
+\centering
+\caption{Summary of the Two Q1 Reference Articles (SJR 2025 Edition)}
+\label{tab:ref_papers}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{1.35cm}p{2.25cm}p{1.85cm}p{2.15cm}@{}}
+\toprule
+\textbf{Article} & \textbf{Journal (SJR 2025)} & \textbf{Dataset} & \textbf{Core Method} \\
+\midrule
+A: Romero \& Liao (2025)~\cite{romero2025} & \textit{PLOS ONE} (Q1, SJR 0.726) & UCI Student (4,424 rows, 36 features) & Feature screening, PSM subclass, RF (\textit{mtry} CV) \\
+B: Hallee \& Khomtchouk (2023)~\cite{hallee2023} & \textit{Scientific Reports} (Q1, SJR 0.893) & UCI Codon Usage (12,964 rows, 64 features) & SVM (kernel, $C$, $\gamma$ 5-fold CV), Voting Ensemble \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Article B: Codon Usage Data and SVM Benchmark}
+Article B~\cite{hallee2023} classifies biological sequences from the UCI Codon Usage dataset across two multiclass tasks: five taxonomic kingdoms (\textit{Archaea, Bacteria, Bacteriophage, Eukaryote, Virus}) and three DNA types (\textit{Nuclear, Mitochondrial, Chloroplast}). Each observation is represented by 64 continuous codon frequencies without additional feature scaling. The authors evaluate multiple classifiers using 5-fold cross-validation (CV) over linear ($C \in \{1, 10, 144\}$) and RBF ($C \in \{1, 10, 144, 400\}$, $\gamma \in \{10, 50, 100\}$) SVM kernels, and conclude that combining diverse classifiers via voting improves generalization over single models.
+
+\subsection{Reproduction Checks and Observed Differences}
+Before transferring methods across domains, we reproduced both articles independently on their original datasets in Python. For Article A, 6-quantile PSM subclassification on the 2,716 training records (140 numeric and one-hot covariates) reduced mean absolute Standardized Mean Difference ($|\text{SMD}|$) from 0.1184 to 0.0301, increased the share of balanced covariates ($|\text{SMD}| < 0.1$) from 59.3\% to 97.9\%, and raised variance ratios within $[0.8, 1.25]$ from 23.8\% to 71.3\% (Fig.~\ref{fig:psm_a}). RF tuning selected $m_{\text{try}}=16$ (CV F1 = 0.8584, fit time 1.18 s in the unified benchmark).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{artikel_a_psm_balance.png}
+\caption{Absolute Standardized Mean Difference ($|\text{SMD}|$) for the top 25 covariates before and after PSM subclass matching on Article A training data.}
+\label{fig:psm_a}
+\end{figure}
+
+Table~\ref{tab:res_a} compares our Python RF replication on 679 test records against Table 3 of~\cite{romero2025}. Our replication achieved higher Accuracy (0.9028 vs. 0.8790) and ROC-AUC (0.9569 vs. 0.9350), whereas~\cite{romero2025} reported higher Dropout F1 (0.9040 vs. 0.8619) and Recall (0.8720 vs. 0.8142). Two implementation details explain this gap: first,~\cite{romero2025} used R packages (\textit{MatchIt} and \textit{randomForest}) with a different random partition and R-specific class-label ordering; second, our Python pipeline fits PSM strictly inside the 80\% training split rather than across the full dataset before splitting.
+
+\begin{table}[!t]
+\centering
+\caption{Article A Replication vs. Table 3 of Romero \& Liao (2025)}
+\label{tab:res_a}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Source} & \textbf{Acc} & \textbf{AUC} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} \\
+\midrule
+Python Replication (679 test) & \textbf{0.9028} & \textbf{0.9569} & 0.8619 & 0.8142 & 0.9156 \\
+Article A Table 3~\cite{romero2025} & 0.8790 & 0.9350 & \textbf{0.9040} & \textbf{0.8720} & \textbf{0.9390} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For Article B, dropping two non-numeric rows from the Codon Usage dataset yielded 12,962 clean records, split 80:20 into 10,369 training and 2,593 test instances. As shown in Table~\ref{tab:res_b} and Fig.~\ref{fig:cm_b}, 5-fold CV selected RBF ($C=10, \gamma=100$) for both tasks and matched the published results closely: 0.9695 vs. 0.9676 accuracy on the 5-class Kingdom task and 0.9981 vs. 0.9942 on the 3-class DNA-type task.
+
+\begin{table}[!t]
+\centering
+\caption{Article B SVM Replication vs. Hallee \& Khomtchouk (2023)}
+\label{tab:res_b}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Task} & \textbf{Source} & \textbf{Prec} & \textbf{Rec} & \textbf{Macro-F1} & \textbf{Acc} & \textbf{AUC} \\
+\midrule
+Kingdom & Replication & \textbf{0.9697} & \textbf{0.9695} & 0.8911 & \textbf{0.9695} & \textbf{0.9882} \\
+(5 classes) & Table 1~\cite{hallee2023} & 0.9676 & 0.9676 & \textbf{0.8936} & 0.9676 & 0.9406 \\
+\midrule
+DNA-type & Replication & \textbf{0.9981} & \textbf{0.9981} & \textbf{0.9955} & \textbf{0.9981} & \textbf{0.9998} \\
+(3 classes) & Table 2~\cite{hallee2023} & 0.9942 & 0.9942 & 0.9866 & 0.9942 & 0.9887 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{artikel_b_confusion_matrix.png}
+\caption{Confusion matrices for Article B SVM replication on 2,593 Codon Usage test records for DNA-type (left) and Kingdom (right).}
+\label{fig:cm_b}
+\end{figure}
+
+\section{Methods}
+
+\subsection{Data Preparation, Encoding, and PSM Weighting}
+All main experiments use the 3,395 cleaned UCI student records~\cite{realinho2022} (\textit{Graduate} = 0, 62.7\%; \textit{Dropout} = 1, 37.3\%). After removing five redundant first-semester variables ($r \ge 0.80$), \textit{Nacionality}, and four non-significant variables under Bonferroni-corrected Chi-squared and $t$-tests ($p < 0.05$), 25 variables remain. A stratified 80:20 split (random seed 42) creates 2,716 training and 679 test records (253 actual dropouts). All encoders, scalers, PSM weights, and cross-validation folds are fit strictly on the training set to prevent test leakage.
+
+Categorical predictors (14 variables) are one-hot encoded with unknown-category handling, and continuous predictors are scaled to $[0, 1]$ via min-max normalization. On the training set, logistic regression estimates the propensity score $e(x) = P(T=1 \mid X)$ for \textit{Scholarship holder} ($T=1$) across 24 covariates (including \textit{Inflation rate}). Observations are divided into $S=6$ quantile subclasses defined on treated units ($T=1$). Each training observation receives an Average Treatment Effect on the Treated (ATT) weight:
+\begin{equation}
+\label{eq:psm}
+w_i = \begin{cases}
+1, & \text{if } T_i = 1, \\
+\dfrac{n_{1,s}}{n_{0,s}} \cdot \dfrac{N_0}{N_1}, & \text{if } T_i = 0 \text{ and } i \in s,
+\end{cases}
+\end{equation}
+where $n_{1,s}$ and $n_{0,s}$ are treated and control counts in subclass $s$, and $N_1, N_0$ are total treated and control counts in the training split. After computing $w_i$, \textit{Inflation rate} is removed, leaving 24 predictors for classification.
+
+\subsection{Main Classifiers, Class Weighting, OOF Thresholds, and Soft Voting}
+Four modeling setups are evaluated on the identical 2,716 training and 679 test records using PSM sample weights $w_i$:
+\begin{enumerate}
+    \item \textbf{Baseline RF (Article A):} Random Forest (500 trees) tuned over $m_{\text{try}} \in \{2,4,6,8,16\}$ via 5-fold stratified CV optimizing Dropout F1.
+    \item \textbf{SVM (Article B Procedure):} 5-fold CV grid search over \textit{linear} ($C \in \{0.1, 1, 10, 100\}$) and \textit{rbf} ($C \in \{0.1, 1, 10, 100\}$, $\gamma \in \{\text{scale}, 0.001, 0.01, 0.1, 1\}$) kernels with Platt probability calibration~\cite{platt1999}.
+    \item \textbf{Modification 1 (inverse-frequency class weighting + OOF Threshold):} Both RF and SVM are re-tuned with inverse-frequency class weighting, which scales class penalties inversely to class frequency. To avoid tuning on the test set, we collect 5-fold Out-of-Fold (OOF) predicted probabilities on the training set and select the cutoff $\tau^* \in [0.20, 0.80]$ (step $0.01$) that maximizes training OOF Dropout F1.
+    \item \textbf{Modification 2 (Soft-Voting Ensemble RF+SVM):} Inspired by~\cite{hallee2023}, we combine \textit{RF Balanced} and \textit{SVM Balanced} using an equal-weight soft-voting ensemble, averaging their predicted probabilities ($0.5\,p_{\text{RF}} + 0.5\,p_{\text{SVM}}$). We report both the default $\tau=0.50$ cutoff and the OOF-selected cutoff $\tau^*_{\text{Ens}}$.
+\end{enumerate}
+
+\subsection{Probability Calibration, Feature Importance, and Statistical Testing}
+Beyond thresholded classification metrics (Accuracy, Precision, Recall, Dropout F1) and ROC-AUC~\cite{grandini2020}, we evaluate imbalanced ranking via Precision-Recall AUC (PR-AUC)~\cite{saito2015}, Log Loss, 10-bin Expected Calibration Error (ECE), and the Brier score~\cite{brier1950}:
+\begin{equation}
+\label{eq:brier}
+\text{Brier} = \frac{1}{N}\sum_{i=1}^{N}(\hat{p}_i - y_i)^2,
+\end{equation}
+where $\hat{p}_i$ is the predicted dropout probability and $y_i \in \{0,1\}$ is the observed outcome. Decile reliability diagrams plot observed dropout frequency against mean predicted probability. For RF Balanced, we aggregate Gini importance across one-hot levels back to the 24 original predictors.
+
+To check whether accuracy differences against Baseline RF on the same 679 test instances exceed random sampling noise, we apply the two-sided exact McNemar test~\cite{mcnemar1947,dietterich1998} on discordant pairs $(b, c)$:
+\begin{equation}
+\label{eq:mcnemar}
+p = 2 \sum_{k=0}^{\min(b,c)} \binom{b+c}{k} 0.5^{b+c},
+\end{equation}
+where $b$ is the count of test instances correctly classified by Baseline RF and missed by the comparator, and $c$ is the reverse.
+
+\subsection{Early-Prediction, Subgroup, and Held-Out Course Evaluations}
+To probe operational limits beyond a single random split, we run three additional stress tests using the same PSM and OOF pipeline:
+\begin{itemize}
+    \item \textbf{Early-Prediction Horizons:} Using the exact same 2,716/679 split indices, we compare three information stages: \textit{Stage 0 (At Enrollment)}, keeping 17 predictors known at registration (excluding all 1st- and 2nd-semester curricular unit columns); \textit{Stage 1 (End of Semester 1)}, adding all six 1st-semester curricular unit variables (23 predictors); and \textit{Stage 2 (End of Semester 2)}, the main 24-predictor set.
+    \item \textbf{Subgroup Sensitivity:} On the 679 test records, we stratify performance by \textit{Scholarship holder} ($T=1$ vs. $T=0$) and \textit{Attendance regime} (Daytime vs. Evening).
+    \item \textbf{Held-Out Degree Programs:} Because random splits mix students from the same degree program across train and test sets, we hold out four complete courses (9238, 9147, 9254, 9085, totaling 1,001 records or 29.5\% of the dataset) from training, encoding, PSM, and OOF tuning, then evaluate models on the unseen courses both pooled and individually.
+\end{itemize}
+
+\section{Main Experiment Results}
+
+\subsection{Classification Performance and Statistical Tests}
+Table~\ref{tab:summary_all} reports all eight configurations on the 679 student test records (253 actual dropouts), alongside ROC curves (Fig.~\ref{fig:roc_all}), metric bars (Fig.~\ref{fig:bar_all}), and confusion matrices (Fig.~\ref{fig:cm_all}). Baseline RF ($m_{\text{try}}=16$) and Linear SVM ($C=10$) performed closely at the start: Baseline RF led slightly in Accuracy (0.9028 vs. 0.8999) and ROC-AUC (0.9569 vs. 0.9525), whereas Linear SVM trained faster (0.56 s vs. 1.18 s) and caught two more dropouts (Recall 0.8221 vs. 0.8142).
+
+\begin{table*}[!t]
+\centering
+\caption{Performance Comparison Across All Models on 679 Student Test Records (253 Actual Dropouts)}
+\label{tab:summary_all}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Model / Scenario} & \textbf{Acc} & \textbf{AUC} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} & \textbf{TP} & \textbf{FN} & \textbf{Time (s)} & \textbf{Best Configuration} \\
+\midrule
+Baseline RF (Article A) & 0.9028 & \textbf{0.9569} & 0.8619 & 0.8142 & \textbf{0.9156} & 206 & 47 & 1.18 & 500 trees, $m_{\text{try}}=16$ \\
+SVM (Article B) & 0.8999 & 0.9525 & 0.8595 & 0.8221 & 0.9004 & 208 & 45 & \textbf{0.56} & Linear ($C=10$) \\
+\midrule
+RF Balanced ($\tau=0.50$) & 0.8925 & 0.9536 & 0.8583 & \textbf{0.8735} & 0.8435 & \textbf{221} & \textbf{32} & 1.52 & Balanced, $m_{\text{try}}=16$ \\
+\textbf{RF Balanced ($\tau^*=0.60$ OOF)} & \textbf{0.9043} & 0.9536 & \textbf{0.8682} & 0.8458 & 0.8917 & 214 & 39 & 1.52 & Balanced, $m_{\text{try}}=16$, $\tau^*=0.60$ \\
+SVM Balanced ($\tau=0.50$) & 0.8925 & 0.9476 & 0.8554 & 0.8538 & 0.8571 & 216 & 37 & 1.76 & RBF ($C=100, \gamma=0.01$) \\
+SVM Balanced ($\tau^*=0.39$ OOF) & 0.8925 & 0.9476 & 0.8583 & \textbf{0.8735} & 0.8435 & \textbf{221} & \textbf{32} & 1.76 & RBF ($C=100, \gamma=0.01, \tau^*=0.39$) \\
+\midrule
+Ensemble RF+SVM ($\tau=0.50$) & 0.8984 & 0.9555 & 0.8628 & 0.8577 & 0.8680 & 217 & 36 & 3.04 & Soft Voting RF + SVM Balanced \\
+Ensemble RF+SVM ($\tau^*=0.48$ OOF) & 0.8969 & 0.9555 & 0.8622 & 0.8656 & 0.8588 & 219 & 34 & 3.04 & Soft Voting, $\tau^*=0.48$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{roc_perbandingan.png}
+    \caption{ROC curves and AUC scores across the five main models on 679 test records, with a zoomed top-left inset.}
+    \label{fig:roc_all}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.50\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{perbandingan_metrik.png}
+    \caption{Cleveland dot plot comparing five evaluation metrics across baseline, SVM, and modified models.}
+    \label{fig:bar_all}
+\end{minipage}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{confusion_matrix_perbandingan.png}
+\caption{Confusion matrix panels for the four main scenarios on 679 test records.}
+\label{fig:cm_all}
+\end{figure}
+
+Under Modification 1, adding inverse-frequency class weighting shifted SVM's optimal CV configuration from Linear ($C=10$) to RBF ($C=100, \gamma=0.01$). With OOF cutoff $\tau^*=0.60$, RF Balanced achieved the highest Accuracy (0.9043) and Dropout F1 (0.8682). When maximizing dropout sensitivity, RF Balanced ($\tau=0.50$) and SVM Balanced ($\tau^*=0.39$) both reached the highest Recall (0.8735), reducing missed dropouts from 47 to 32 students. Under Modification 2, the Soft-Voting Ensemble ($\tau=0.50$) combined both models to maintain 0.8628 F1, 0.9555 ROC-AUC, 0.8577 Recall, and 0.8680 Precision.
+
+Table~\ref{tab:mcnemar} shows exact McNemar tests comparing each model against Baseline RF. All $p$-values exceeded 0.05 (ranging from 0.3604 to 1.0000). This occurs because gains in True Positives (fewer missed dropouts) were offset by small increases in False Positives, leaving total accuracy statistically indistinguishable while shifting the error balance toward early detection.
+
+\begin{table}[!t]
+\centering
+\caption{Two-Sided Exact McNemar Test Against Baseline RF}
+\label{tab:mcnemar}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Model vs. Baseline RF} & \textbf{Discordant ($b/c$)} & \textbf{$p$-value} & \textbf{Significant} \\
+\midrule
+SVM (Article B) & 17 / 15 & 0.8601 & No \\
+RF Balanced ($\tau^*=0.60$ OOF) & 8 / 9 & 1.0000 & No \\
+SVM Balanced ($\tau^*=0.39$ OOF) & 25 / 18 & 0.3604 & No \\
+Ensemble RF+SVM ($\tau^*=0.48$ OOF) & 20 / 16 & 0.6177 & No \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Probability Calibration and Predictor Importance}
+Table~\ref{tab:calibration} and Fig.~\ref{fig:cal_curve} reveal a clear contrast between ranking accuracy and probability calibration. Baseline RF achieved the highest PR-AUC (0.9470), closely followed by the Soft-Voting Ensemble (0.9439) and Linear SVM (0.9431). On calibration, however, Linear SVM with Platt scaling achieved the lowest Brier score (0.0724), lowest Log Loss (0.2481), and lowest 10-bin ECE (0.0142). In contrast, adding inverse-frequency class weighting to RF degraded its calibration (Brier 0.0848, Log Loss 0.2902, ECE 0.0917) because weighting up the minority class pushed predicted probabilities upward across the middle deciles (Fig.~\ref{fig:cal_curve}). This upward probability shift explains why OOF tuning raised RF Balanced's optimal threshold from 0.50 to $\tau^*=0.60$. The Soft-Voting Ensemble moderated this distortion (Brier 0.0771, ECE 0.0580).
+
+\begin{table}[!t]
+\centering
+\caption{Probability Calibration and Imbalance Metrics on 679 Test Records}
+\label{tab:calibration}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{PR-AUC} & \textbf{Brier} & \textbf{Log Loss} & \textbf{ECE (10-bin)} \\
+\midrule
+Baseline RF (Article A) & \textbf{0.9470} & 0.0737 & 0.2567 & 0.0517 \\
+SVM (Article B, Linear) & 0.9431 & \textbf{0.0724} & \textbf{0.2481} & \textbf{0.0142} \\
+RF Balanced ($\tau^*=0.60$) & 0.9408 & 0.0848 & 0.2902 & 0.0917 \\
+SVM Balanced ($\tau^*=0.39$) & 0.9322 & 0.0793 & 0.2697 & 0.0334 \\
+Ensemble RF+SVM ($\tau=0.50$) & 0.9439 & 0.0771 & 0.2664 & 0.0580 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{kalibrasi_probabilitas.png}
+\caption{Decile probability calibration curves on the 679 student test records.}
+\label{fig:cal_curve}
+\end{figure}
+
+Fig.~\ref{fig:feat_imp} displays the top 15 original predictors ranked by aggregated Gini importance from RF Balanced. The five highest-ranked predictors are \textit{Curricular units 2nd sem (approved)}, \textit{Curricular units 2nd sem (grade)}, \textit{Course}, \textit{Curricular units 2nd sem (evaluations)}, and \textit{Admission grade}. Second-semester credit completion and grades dominate the ranking, motivating our early-prediction stress test in the next section.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{feature_importance_top15.png}
+\caption{Top 15 original features ranked by aggregated Gini importance from RF Balanced.}
+\label{fig:feat_imp}
+\end{figure}
+
+\section{Generalization and Early-Prediction Stress Tests}
+
+\subsection{Performance Across Early-Prediction Horizons}
+Table~\ref{tab:early_pred} shows how model performance changes as academic records accumulate from enrollment to the second semester. At Stage 0 (Enrollment, 17 predictors), discrimination is moderate: Baseline RF reaches 0.7997 accuracy, 0.8590 ROC-AUC, and 0.6917 recall (Brier 0.1442), while Linear SVM reaches 0.8616 ROC-AUC and 0.6206 recall. At this stage, OOF threshold tuning aggressively lowers the cutoff ($\tau^*=0.34$ for the Ensemble), raising recall to 0.8340 at the cost of precision dropping to 0.5845 and accuracy to 0.7172.
+
+Once first-semester academic outcomes become available at Stage 1 (23 predictors), performance rises sharply across all models: Baseline RF reaches 0.8984 accuracy, 0.9471 ROC-AUC, 0.9371 PR-AUC, and 0.8559 F1, recovering nearly all of the performance seen at Stage 2 (0.9028 accuracy, 0.9569 ROC-AUC). The Soft-Voting Ensemble at Stage 1 achieves 0.8925 accuracy, 0.8554 F1, and 0.8538 recall.
+
+\begin{table*}[!t]
+\centering
+\caption{Performance Across Early-Prediction Horizons on the Same 679 Test Students}
+\label{tab:early_pred}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+\textbf{Information Stage (Predictors)} & \textbf{Model} & \textbf{Acc} & \textbf{AUC} & \textbf{PR-AUC} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} & \textbf{Brier} \\
+\midrule
+Stage 0: At Enrollment (17) & Baseline RF & \textbf{0.7997} & 0.8590 & 0.8173 & \textbf{0.7202} & 0.6917 & 0.7511 & 0.1442 \\
+ & SVM (Linear $C=10$) & 0.7923 & 0.8616 & 0.8121 & 0.6901 & 0.6206 & \textbf{0.7772} & \textbf{0.1441} \\
+ & RF Balanced (OOF $\tau^*=0.46$) & 0.7305 & 0.8572 & 0.8140 & 0.6924 & 0.8142 & 0.6023 & 0.1597 \\
+ & Ensemble RF+SVM (OOF $\tau^*=0.34$) & 0.7172 & \textbf{0.8617} & \textbf{0.8203} & 0.6873 & \textbf{0.8340} & 0.5845 & 0.1470 \\
+\midrule
+Stage 1: End of Sem 1 (23) & Baseline RF & \textbf{0.8984} & \textbf{0.9471} & \textbf{0.9371} & \textbf{0.8559} & 0.8103 & \textbf{0.9071} & 0.0818 \\
+ & SVM (Linear $C=10$) & 0.8910 & 0.9421 & 0.9294 & 0.8471 & 0.8103 & 0.8874 & \textbf{0.0817} \\
+ & RF Balanced (OOF $\tau^*=0.59$) & 0.8910 & 0.9430 & 0.9294 & 0.8496 & 0.8261 & 0.8745 & 0.0955 \\
+ & Ensemble RF+SVM (OOF $\tau^*=0.48$) & 0.8925 & 0.9425 & 0.9284 & 0.8554 & \textbf{0.8538} & 0.8571 & 0.0870 \\
+\midrule
+Stage 2: End of Sem 2 (24, Main) & Baseline RF & 0.9028 & \textbf{0.9569} & \textbf{0.9470} & 0.8619 & 0.8142 & \textbf{0.9156} & 0.0737 \\
+ & SVM (Linear $C=10$) & 0.8999 & 0.9525 & 0.9431 & 0.8595 & 0.8221 & 0.9004 & \textbf{0.0724} \\
+ & RF Balanced (OOF $\tau^*=0.60$) & \textbf{0.9043} & 0.9536 & 0.9408 & \textbf{0.8682} & 0.8458 & 0.8917 & 0.0848 \\
+ & Ensemble RF+SVM (OOF $\tau^*=0.48$) & 0.8969 & 0.9555 & 0.9439 & 0.8622 & \textbf{0.8656} & 0.8588 & 0.0771 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Sensitivity Across Scholarship and Attendance Subgroups}
+Table~\ref{tab:subgroups} breaks down test performance across scholarship and attendance subgroups. Among scholarship holders ($n=181$), dropout prevalence is much lower (24 dropouts, or 13.3\%) than among non-scholarship students ($n=498$, 229 dropouts, or 46.0\%). Although overall accuracy for scholarship holders is high (0.9282 to 0.9337), Baseline RF and RF Balanced ($\tau^*=0.60$) detect only 14 of 24 dropouts (recall 0.5833). SVM Balanced ($\tau^*=0.39$) detects 16 of 24 (recall 0.6667, F1 0.7273), and the Soft-Voting Ensemble detects 15 of 24 (recall 0.6250, F1 0.7143). Among non-scholarship students, SVM Balanced reaches 0.8952 recall (205 of 229). Across evening students ($n=82$, 38 dropouts), RF Balanced ($\tau^*=0.60$) achieves 0.9146 accuracy and 0.9041 F1.
+
+\begin{table}[!t]
+\centering
+\caption{Subgroup Sensitivity on the 679 Test Students}
+\label{tab:subgroups}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Subgroup ($n$, Dropouts)} & \textbf{Model} & \textbf{Acc} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} & \textbf{TP/FN} \\
+\midrule
+Scholarship: Yes & Baseline RF & 0.9282 & 0.6829 & 0.5833 & 0.8235 & 14/10 \\
+($n=181$, $24$ drop.) & RF Balanced ($\tau^*=0.60$) & \textbf{0.9337} & 0.7000 & 0.5833 & \textbf{0.8750} & 14/10 \\
+ & SVM Balanced ($\tau^*=0.39$) & \textbf{0.9337} & \textbf{0.7273} & \textbf{0.6667} & 0.8000 & \textbf{16/8} \\
+ & Ensemble ($\tau=0.50$) & \textbf{0.9337} & 0.7143 & 0.6250 & 0.8333 & 15/9 \\
+\midrule
+Scholarship: No & Baseline RF & \textbf{0.8936} & 0.8787 & 0.8384 & \textbf{0.9231} & 192/37 \\
+($n=498$, $229$ drop.) & RF Balanced ($\tau^*=0.60$) & \textbf{0.8936} & \textbf{0.8830} & 0.8734 & 0.8929 & 200/29 \\
+ & SVM Balanced ($\tau^*=0.39$) & 0.8775 & 0.8705 & \textbf{0.8952} & 0.8471 & \textbf{205/24} \\
+ & Ensemble ($\tau=0.50$) & 0.8855 & 0.8764 & 0.8821 & 0.8707 & 202/27 \\
+\midrule
+Attendance: Daytime & Baseline RF & \textbf{0.9028} & 0.8578 & 0.8140 & \textbf{0.9067} & 175/40 \\
+($n=597$, $215$ drop.) & RF Balanced ($\tau^*=0.60$) & \textbf{0.9028} & \textbf{0.8619} & 0.8419 & 0.8829 & 181/34 \\
+ & SVM Balanced ($\tau^*=0.39$) & 0.8945 & 0.8565 & \textbf{0.8744} & 0.8393 & \textbf{188/27} \\
+ & Ensemble ($\tau=0.50$) & 0.8978 & 0.8578 & 0.8558 & 0.8598 & 184/31 \\
+\midrule
+Attendance: Evening & Baseline RF & 0.9024 & 0.8857 & 0.8158 & \textbf{0.9688} & 31/7 \\
+($n=82$, $38$ drop.) & RF Balanced ($\tau^*=0.60$) & \textbf{0.9146} & \textbf{0.9041} & \textbf{0.8684} & 0.9429 & \textbf{33/5} \\
+ & SVM Balanced ($\tau^*=0.39$) & 0.8780 & 0.8684 & \textbf{0.8684} & 0.8684 & \textbf{33/5} \\
+ & Ensemble ($\tau=0.50$) & 0.9024 & 0.8919 & \textbf{0.8684} & 0.9167 & \textbf{33/5} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Generalization to Held-Out Degree Programs}
+Table~\ref{tab:heldout} reports results when four complete degree programs (9238, 9147, 9254, 9085; 1,001 records, 346 dropouts) are excluded from training, encoding, PSM, and OOF threshold selection. Pooled across all four unseen courses, Linear SVM ($C=10$) achieved the highest accuracy (0.9151), highest F1 (0.8780), and lowest Brier score (0.0713). Baseline RF reached 0.9011 accuracy and 0.8931 recall (37 missed dropouts). The Soft-Voting Ensemble ($\tau^*=0.46$) achieved the highest pooled ROC-AUC (0.9593) and highest recall (0.9220, cutting missed dropouts from 37 to 27), though its lower threshold lowered overall accuracy to 0.8841 due to extra False Positives. Across individual unseen courses, the Ensemble missed the fewest dropouts in every course, while Course 9085 showed the lowest ROC-AUC across all models (0.9367 to 0.9431).
+
+\begin{table}[!t]
+\centering
+\caption{Generalization to Four Held-Out Degree Programs ($n_{\text{train}}=2,394$, $n_{\text{test}}=1,001$)}
+\label{tab:heldout}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Scope ($n$, Dropouts)} & \textbf{Model} & \textbf{Acc} & \textbf{AUC} & \textbf{F1} & \textbf{Rec} & \textbf{TP/FN} & \textbf{Brier} \\
+\midrule
+Pooled Held-Out & Baseline RF & 0.9011 & 0.9588 & 0.8619 & 0.8931 & 309/37 & 0.0786 \\
+($n=1,001$, $346$ drop.) & SVM (Linear $C=10$) & \textbf{0.9151} & 0.9558 & \textbf{0.8780} & 0.8844 & 306/40 & \textbf{0.0713} \\
+ & RF Balanced ($\tau^*=0.65$) & 0.9021 & 0.9540 & 0.8631 & 0.8931 & 309/37 & 0.1097 \\
+ & Ensemble ($\tau^*=0.46$) & 0.8841 & \textbf{0.9593} & 0.8462 & \textbf{0.9220} & \textbf{319/27} & 0.0834 \\
+\midrule
+Course 9238 & Baseline RF & \textbf{0.9110} & 0.9580 & \textbf{0.7833} & 0.8393 & 47/9 & \textbf{0.0667} \\
+($n=292$, $56$ drop.) & RF Balanced ($\tau^*=0.65$) & \textbf{0.9110} & 0.9548 & \textbf{0.7833} & 0.8393 & 47/9 & 0.0951 \\
+ & Ensemble ($\tau^*=0.46$) & 0.8973 & \textbf{0.9610} & 0.7692 & \textbf{0.8929} & \textbf{50/6} & 0.0690 \\
+\midrule
+Course 9147 & Baseline RF & 0.8833 & 0.9634 & 0.8837 & 0.9344 & 114/8 & 0.0913 \\
+($n=257$, $122$ drop.) & RF Balanced ($\tau^*=0.65$) & \textbf{0.8872} & 0.9577 & \textbf{0.8880} & 0.9426 & 115/7 & 0.1297 \\
+ & Ensemble ($\tau^*=0.46$) & 0.8755 & \textbf{0.9659} & 0.8788 & \textbf{0.9508} & \textbf{116/6} & \textbf{0.0903} \\
+\midrule
+Course 9254 & Baseline RF & \textbf{0.9146} & \textbf{0.9659} & \textbf{0.9029} & 0.9186 & 79/7 & \textbf{0.0749} \\
+($n=199$, $86$ drop.) & RF Balanced ($\tau^*=0.65$) & 0.8995 & 0.9599 & 0.8864 & 0.9070 & 78/8 & 0.1011 \\
+ & Ensemble ($\tau^*=0.46$) & 0.8945 & 0.9607 & 0.8865 & \textbf{0.9535} & \textbf{82/4} & 0.0847 \\
+\midrule
+Course 9085 & Baseline RF & 0.8972 & \textbf{0.9431} & 0.8415 & 0.8415 & 69/13 & \textbf{0.0825} \\
+($n=253$, $82$ drop.) & RF Balanced ($\tau^*=0.65$) & \textbf{0.9091} & 0.9377 & \textbf{0.8571} & 0.8415 & 69/13 & 0.1133 \\
+ & Ensemble ($\tau^*=0.46$) & 0.8696 & 0.9367 & 0.8114 & \textbf{0.8659} & \textbf{71/11} & 0.0919 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Discussion}
+
+\subsection{Comparison with the Source Studies}
+Transferring the SVM grid-search workflow of Article B~\cite{hallee2023} to the student dropout data of Article A~\cite{romero2025} produced comparable baseline accuracy (0.8999 vs. 0.9028) and faster training (0.56 s vs. 1.18 s). On the held-out course split, Linear SVM even exceeded Baseline RF in accuracy (0.9151 vs. 0.9011) and F1 (0.8780 vs. 0.8619). This difference is plausible because linear margin separation relies on additive combinations of one-hot course indicators and standardized grade variables, making it less sensitive than deep tree splits when encountering unseen course codes. However, our comparison uses one specific preprocessing and PSM pipeline, so it cannot isolate whether performance differences stem purely from model family or from interaction with one-hot encoding and min-max scaling.
+
+With respect to the source benchmarks, our Python RF replication exceeded the accuracy and ROC-AUC reported in Table 3 of~\cite{romero2025} (0.9028 vs. 0.8790), while reporting lower recall (0.8142 vs. 0.8720). Because~\cite{romero2025} ran in R (\textit{MatchIt} and \textit{randomForest}) on a different random split, the two sets of numbers are not directly interchangeable. For Article B, our Python SVM replication matched the published Codon Usage accuracies within 0.004 across both tasks, confirming that the grid-search procedure transfers reliably.
+
+\subsection{Calibration, Threshold Selection, and Error Asymmetry}
+A central finding is that class weighting and threshold tuning alter probability quality even when ROC-AUC barely changes. Under balanced weights, RF's ECE nearly doubled from 0.0517 to 0.0917 and its Brier score rose from 0.0737 to 0.0848, consistent with prior observations on uncalibrated tree ensembles~\cite{niculescu2005}. By contrast, Linear SVM with Platt scaling maintained an ECE of 0.0142 and the lowest Brier score (0.0724). When an institution uses predicted probabilities directly to rank students or assign risk tiers, a well-calibrated Linear SVM or an explicitly calibrated ensemble is safer than an uncalibrated balanced RF.
+
+Similarly, the exact McNemar tests ($p > 0.05$) do not prove that the models are equivalent. Rather, they show that on 679 test records, shifting 15 missed dropouts to True Positives (via RF Balanced at $\tau=0.50$ or SVM Balanced at $\tau^*=0.39$) came with a comparable rise in False Positives, keeping overall accuracy statistically similar. Whether that trade-off is desirable depends on advising capacity and the relative cost of missed interventions versus unnecessary outreach.
+
+\subsection{Generalization, Limitations, and Reproducibility}
+Three limitations bound the scope of our findings. First, all 3,395 records come from a single Portuguese higher-education institution~\cite{realinho2022}; degree structures, grading scales, and scholarship rules elsewhere may shift feature distributions. Second, the main Article A setup uses second-semester curricular units, which already reflect late-stage academic trouble. Our Stage 0 and Stage 1 stress tests confirm that without any semester grades, accuracy drops to 0.7997 (RF) and ROC-AUC to 0.8590, whereas adding first-semester grades restores accuracy to 0.8984. Early-warning tools deployed before first-semester exams therefore face substantially higher uncertainty than end-of-year models.
+
+Third, subgroup analysis shows that high aggregate accuracy can hide low minority-class sensitivity: in the scholarship subgroup (13.3\% dropout rate), Baseline RF achieved 0.9282 accuracy while catching only 58.33\% of dropouts. Fourth, the main comparison relies on a single stratified 80:20 split (random seed 42) rather than repeated multi-seed splits, which motivated our exact McNemar tests and held-out course validation. Finally, while PSM balanced observed covariates in the training split ($|\text{SMD}|$ reduced from 0.1184 to 0.0301), observational matching cannot rule out unmeasured confounders~\cite{austin2011}, and our results establish predictive associations rather than causal scholarship effects. All experiments use fixed random seeds (random seed 42) and local UCI archives for full reproducibility.
+
+\section{Conclusion}
+We reproduced the Random Forest and PSM pipeline of Romero and Liao~\cite{romero2025} and the SVM workflow of Hallee and Khomtchouk~\cite{hallee2023}, then evaluated both approaches on 679 identical student test records alongside three stress tests. Baseline RF (0.9028 accuracy, 0.9569 ROC-AUC) and Linear SVM (0.8999 accuracy, 0.9525 ROC-AUC) achieved similar discrimination, while Linear SVM delivered the best probability calibration (Brier 0.0724, ECE 0.0142). Balanced class weighting combined with leak-free OOF threshold tuning raised Dropout F1 to 0.8682 for RF Balanced ($\tau^*=0.60$) and raised Dropout Recall from 0.8142 to 0.8735 for RF Balanced ($\tau=0.50$) and SVM Balanced ($\tau^*=0.39$), reducing missed dropouts from 47 to 32 without a statistically significant change in overall accuracy (McNemar $p > 0.05$). Soft-Voting RF+SVM ($\tau=0.50$) preserved a balanced F1 (0.8628) and ROC-AUC (0.9555), and achieved the highest recall (0.9220) on four held-out degree programs. Operational usefulness nevertheless depends on when predictions are made (enrollment vs. post-semester 1), subgroup prevalence, and institutional error costs.
+
+\section{Future Work}
+Future work should evaluate these models on multi-institution datasets to test external validity beyond Portugal. In addition, pairing cost-sensitive threshold selection with explicit post-hoc calibration (such as isotonic regression or temperature scaling applied strictly on OOF training folds) could recover well-calibrated probabilities for balanced Random Forests. Finally, institutions planning interventions at registration or mid-semester should define explicit False-Negative to False-Positive cost ratios before selecting an operational threshold, rather than optimizing F1 alone.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

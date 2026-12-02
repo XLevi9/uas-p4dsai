@@ -1,0 +1,452 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[indonesian]{babel}
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../figures/}}
+
+\begin{document}
+
+\title{Evaluasi Random Forest, Support Vector Machine, dan Kalibrasi Probabilitas untuk Klasifikasi Status Putus Studi Mahasiswa}
+
+\author{
+\IEEEauthorblockN{Muhammad Ichsan}
+\IEEEauthorblockA{\textit{Program Studi Magister Kecerdasan Buatan}\\
+\textit{Fakultas Matematika dan Ilmu Pengetahuan Alam}\\
+\textit{Universitas Syiah Kuala}\\
+Banda Aceh, Indonesia\\
+NIM: 260820701100007}
+\and
+\IEEEauthorblockN{Oky Askal}
+\IEEEauthorblockA{\textit{Program Studi Magister Kecerdasan Buatan}\\
+\textit{Fakultas Matematika dan Ilmu Pengetahuan Alam}\\
+\textit{Universitas Syiah Kuala}\\
+Banda Aceh, Indonesia\\
+NIM: 260820701100009}
+}
+
+\maketitle
+
+\begin{abstract}
+Kami mengadaptasi alur pencarian parameter \textit{Support Vector Machine} (SVM) dan gagasan \textit{voting ensemble} dari Hallee dan Khomtchouk (2023) ke dataset putus studi mahasiswa. Dataset itu disiapkan memakai praproses dan \textit{Propensity Score Matching} (PSM) dari Romero dan Liao (2025). Setelah mereplikasi kedua studi acuan pada dataset aslinya (3.395 data mahasiswa bersih dan 12.962 data \textit{Codon Usage}), seluruh model diuji pada 679 data uji mahasiswa yang sama. \textit{Baseline Random Forest} (RF) meraih akurasi 0{,}9028 dan ROC-AUC 0{,}9569, tetapi masih melewatkan 47 dari 253 kasus putus studi (\textit{recall} 0{,}8142). SVM Linear yang ditransfer mencatat akurasi 0{,}8999, ROC-AUC 0{,}9525, serta kalibrasi probabilitas terbaik (\textit{Brier score} 0{,}0724). Penyeimbangan bobot kelas disertai optimasi ambang batas \textit{Out-of-Fold} (OOF) menaikkan \textit{recall} menjadi 0{,}8735 (32 kasus terlewat) tanpa selisih akurasi bermakna (McNemar $p > 0{,}05$), meski mutu kalibrasi RF menurun. Pada uji ketahanan, nilai semester pertama diperlukan untuk akurasi tinggi. Penerima beasiswa mencatat akurasi subkelompok tinggi (93\%) dengan \textit{recall} RF rendah (0{,}5833), dan \textit{Soft-Voting Ensemble} meraih \textit{recall} 0{,}9220 pada empat program studi terpisah.
+\end{abstract}
+
+\begin{IEEEkeywords}
+putus studi mahasiswa, Random Forest, Support Vector Machine, Propensity Score Matching, kalibrasi probabilitas, optimasi threshold, soft voting
+\end{IEEEkeywords}
+
+\section{Pendahuluan}
+Mahasiswa yang berhenti kuliah (\textit{dropout}) menimbulkan kerugian waktu dan biaya pendidikan bagi mahasiswa maupun perguruan tinggi~\cite{romero2025,martins2021,realinho2022}. Sistem peringatan dini bertujuan mengenali mahasiswa berisiko sebelum mereka benar-benar mengundurkan diri. Dengan informasi itu, kampus dapat menyalurkan bimbingan akademik atau bantuan finansial lebih awal. Di lapangan, kegunaan sistem semacam ini tidak hanya ditentukan oleh pilihan algoritma. Ketersediaan nilai antarsemester, ketimpangan jumlah lulusan terhadap mahasiswa putus studi, mutu kalibrasi probabilitas, serta daya generalisasi lintas program studi ikut menentukan nilai praktisnya.
+
+Romero dan Liao~\cite{romero2025} meneliti prediksi putus studi dan dampak beasiswa pada dataset pendidikan tinggi Portugal~\cite{realinho2022}. Mereka menggabungkan pengelompokan kualifikasi, penyaringan fitur berbasis korelasi dan uji Bonferroni, subklasifikasi \textit{Propensity Score Matching} (PSM), serta lima pengklasifikasi termasuk \textit{Random Forest} (RF)~\cite{breiman2001}. Di bidang biologi, Hallee dan Khomtchouk~\cite{hallee2023} menguji \textit{Support Vector Machine} (SVM)~\cite{cortes1995} dengan \textit{kernel} linear dan \textit{Radial Basis Function} (RBF) pada 64 frekuensi kodon. Mereka juga menyimpulkan bahwa penggabungan beberapa model melalui \textit{voting ensemble} mampu mengungguli model tunggal.
+
+Saat kami mengulang alur RF dari~\cite{romero2025} di Python, model dasarnya meraih presisi tinggi (0{,}9156) dan akurasi 0{,}9028 pada data uji terstratifikasi. Akan tetapi, nilai \textit{Recall Dropout} baru menyentuh 0{,}8142. Dari 253 mahasiswa yang benar-benar putus studi di data uji, 47 orang lolos tidak terdeteksi. Dalam sistem peringatan dini, melewatkan mahasiswa berisiko (\textit{False Negative}) membawa dampak operasional yang berbeda daripada sekadar memberi peringatan berlebih (\textit{False Positive}). Di sisi lain, mengubah bobot kelas atau ambang batas keputusan dapat menggeser kalibrasi probabilitas serta memengaruhi ketepatan pada subkelompok mahasiswa tertentu~\cite{he2009,niculescu2005}.
+
+Penelitian ini memindahkan prosedur pencarian parameter SVM dan ide \textit{ensemble} dari Artikel B~\cite{hallee2023} ke dataset mahasiswa hasil praproses dan pembobotan PSM dari Artikel A~\cite{romero2025}. Kami juga memperluas evaluasi ke kalibrasi probabilitas, horizon prediksi dini, sensitivitas subkelompok, serta program studi yang tidak terlihat saat pelatihan. Empat pertanyaan penelitian memandu analisis ini:
+\begin{enumerate}
+    \item Seberapa dekat replikasi berbasis Python menyamai hasil terpublikasi Artikel A~\cite{romero2025} dan Artikel B~\cite{hallee2023} pada dataset aslinya?
+    \item Bagaimana perbandingan SVM yang ditransfer terhadap \textit{Baseline RF} pada pembagian data dan bobot PSM yang identik, dan apakah penyeimbangan kelas, ambang batas \textit{Out-of-Fold} (OOF), serta \textit{Soft-Voting} dapat menaikkan \textit{recall} tanpa menjatuhkan akurasi?
+    \item Bagaimana pengaruh bobot kelas seimbang dan jenis model terhadap kalibrasi probabilitas, \textit{Precision-Recall AUC}, serta \textit{Brier score}?
+    \item Seberapa stabil model-model ini ketika nilai semester kedua dihapus (prediksi dini), ketika diuji pada subkelompok penerima beasiswa dan jadwal kuliah, serta ketika diuji pada program studi yang dikeluarkan penuh dari pelatihan?
+\end{enumerate}
+
+Perbandingan ini tidak dapat membuktikan hubungan sebab-akibat dari program beasiswa atau menjamin kesiapan pakai langsung di kampus lain. Sebaliknya, penelitian ini mengukur kompromi prediktif, perilaku kalibrasi, serta batas generalisasi dari RF, SVM, dan gabungannya di bawah satu protokol yang terkontrol.
+
+\section{Penelitian Terkait}
+
+\subsection{Prediksi Putus Studi dan Penyeimbangan Kovariat}
+Pemelajaran mesin pada data administrasi dan nilai akademik mahasiswa telah banyak diteliti~\cite{martins2021,realinho2022,kemper2020,behr2020}. Martins dkk.~\cite{martins2021} dan Realinho dkk.~\cite{realinho2022} menyusun dataset pendidikan tinggi Portugal yang dipakai di studi ini. Mereka mencatat bahwa capaian satuan kredit awal dan status pembayaran uang kuliah menjadi sinyal kuat risiko putus studi. Kemper dkk.~\cite{kemper2020} membandingkan regresi logistik dan pohon keputusan pada data universitas di Jerman, lalu menemukan bahwa nilai ujian semester awal menaikkan akurasi jauh di atas data demografi saat pendaftaran. Behr dkk.~\cite{behr2020} juga menerapkan RF~\cite{breiman2001} pada data survei nasional dan memperlihatkan dominasi variabel kemajuan akademik awal.
+
+Data observasional mahasiswa kerap mencampur latar belakang sosial-ekonomi dengan penerimaan bantuan biaya. Karena itu, Romero dan Liao~\cite{romero2025} menyertakan \textit{Propensity Score Matching} (PSM)~\cite{rosenbaum1983,ho2011} sebelum melatih model prediktif. Sebagaimana dijelaskan Austin~\cite{austin2011}, subklasifikasi skor propensi menyeimbangkan kovariat teramati antara kelompok perlakuan dan kontrol tanpa membuang sampel, meski metode ini tetap tidak dapat menghilangkan perancu yang tidak tercatat. Pada~\cite{romero2025}, bobot PSM menekan ketimpangan kovariat penerima beasiswa sebelum melatih RF dan model lainnya. Kami memakai alur praproses dan bobot PSM ini sebagai landasan data yang seragam bagi seluruh model.
+
+\subsection{Ketimpangan Kelas, Kalibrasi Probabilitas, dan Uji Statistik}
+Dataset putus studi lazimnya tidak seimbang karena jumlah lulusan melampaui jumlah mahasiswa yang keluar. He dan Garcia~\cite{he2009} mengulas bagaimana model yang dilatih untuk memaksimalkan akurasi cenderung memihak kelas mayoritas, sehingga \textit{recall} kelas minoritas turun. Penyeimbangan bobot biaya salah tebak dan penyetelan ambang batas berbasis data validasi menjadi dua cara yang umum dipakai untuk mengatasinya. Saito dan Rehmsmeier~\cite{saito2015} menunjukkan bahwa kurva ROC dapat tampak terlalu optimistis pada data timpang, sedangkan kurva \textit{Precision-Recall} (PR-AUC) lebih jujur menggambarkan ketepatan kelas minoritas. Grandini dkk.~\cite{grandini2020} merangkum bagaimana metrik makro, mikro, dan per kelas menangkap sisi performa yang berbeda.
+
+Jika probabilitas keluaran dipakai untuk mengurutkan risiko mahasiswa, mutu kalibrasi menjadi sama pentingnya dengan daya pisah. Brier~\cite{brier1950} merumuskan rata-rata kuadrat galat probabilitas (\textit{Brier score}) untuk menilai ketajaman dan kalibrasi prediksi. Niculescu-Mizil dan Caruana~\cite{niculescu2005} membuktikan secara empiris bahwa RF sering mendorong probabilitas menjauh dari 0 dan 1 akibat ragam antarpohon, sedangkan SVM dengan penskalaan Platt~\cite{platt1999} memetakan jarak margin ke probabilitas yang terkalibrasi baik lewat regresi logistik. Untuk memeriksa apakah selisih akurasi antara dua model pada himpunan uji yang sama bermakna atau sekadar variasi sampel, Dietterich~\cite{dietterich1998} menganjurkan uji McNemar~\cite{mcnemar1947} karena laju galat Tipe I-nya tetap rendah. Seluruh pemodelan di penelitian ini dibangun memakai Scikit-learn~\cite{pedregosa2011}.
+
+\section{Studi Acuan dan Replikasi}
+
+\subsection{Artikel A: Data Mahasiswa dan Acuan Random Forest}
+Artikel A~\cite{romero2025} mengolah 4.424 catatan mahasiswa dengan 36 atribut dari satu perguruan tinggi di Portugal~\cite{realinho2022}. Penulis membuang 794 data berstatus \textit{Enrolled} untuk membentuk target biner (\textit{Graduate} vs \textit{Dropout}), lalu menghapus kode kualifikasi tidak jelas (\{12, 34\}) hingga tersisa 3.395 baris. Kualifikasi orang tua dan pendidikan sebelumnya dipetakan ke tujuh tingkat berurutan, diikuti penyaringan korelasi ($r \ge 0{,}80$) serta uji Bonferroni yang menyisakan 25 variabel (24 prediktor setelah \textit{Inflation rate} dipakai di PSM). Penulis lalu memakai subklasifikasi PSM 6 kuantil untuk status \textit{Scholarship holder} ($T=1$) dan menyetel RF (500 pohon) pada rentang $m_{\text{try}} \in \{2,4,6,8,16\}$. Tabel~\ref{tab:artikel_acuan} merangkum kedua artikel acuan.
+
+\begin{table}[!t]
+\centering
+\caption{Ringkasan Dua Artikel Acuan Q1 (SJR Edisi 2025)}
+\label{tab:artikel_acuan}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{1.25cm}p{2.3cm}p{1.85cm}p{2.2cm}@{}}
+\toprule
+\textbf{Artikel} & \textbf{Jurnal (SJR 2025)} & \textbf{Dataset} & \textbf{Metode Utama} \\
+\midrule
+A: Romero \& Liao (2025)~\cite{romero2025} & \textit{PLOS ONE} (Q1, SJR 0{,}726) & Mahasiswa UCI (4.424 baris, 36 fitur) & \textit{Feature screening}, PSM \textit{subclass}, RF (\textit{mtry} CV) \\
+B: Hallee \& Khomtchouk (2023)~\cite{hallee2023} & \textit{Scientific Reports} (Q1, SJR 0{,}893) & \textit{Codon Usage} UCI (12.964 baris, 64 fitur) & SVM (\textit{kernel}, $C$, $\gamma$ 5-fold CV), \textit{Voting Ensemble} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Artikel B: Data Codon Usage dan Acuan SVM}
+Artikel B~\cite{hallee2023} mengelompokkan sekuens genetik pada dataset \textit{Codon Usage} UCI untuk dua tugas multikelas: lima kelompok \textit{kingdom} (\textit{Archaea, Bacteria, Bacteriophage, Eukaryote, Virus}) dan tiga tipe DNA (\textit{Nuclear, Mitochondrial, Chloroplast}). Tiap sampel diwakili 64 frekuensi kodon kontinu tanpa penskalaan tambahan. Penulis mengevaluasi beberapa pengklasifikasi lewat validasi silang 5-fold (5-fold CV) pada SVM \textit{kernel} linear ($C \in \{1, 10, 144\}$) serta RBF ($C \in \{1, 10, 144, 400\}$, $\gamma \in \{10, 50, 100\}$), lalu menyimpulkan bahwa gabungan model lewat \textit{voting} lebih unggul daripada model tunggal.
+
+\subsection{Pemeriksaan Replikasi dan Perbedaan yang Teramati}
+Sebelum memindahkan metode lintas domain, kami mereplikasi kedua artikel secara terpisah di Python pada data aslinya. Pada Artikel A, subklasifikasi PSM 6 kuantil pada 2.716 data latih (140 kovariat numerik dan \textit{one-hot}) menurunkan rata-rata nilai mutlak \textit{Standardized Mean Difference} ($|\text{SMD}|$) dari 0{,}1184 menjadi 0{,}0301. Proporsi kovariat seimbang ($|\text{SMD}| < 0{,}1$) naik dari 59{,}3\% menjadi 97{,}9\%, sedangkan rasio varians di rentang $[0{,}8; 1{,}25]$ naik dari 23{,}8\% menjadi 71{,}3\% (Gambar~\ref{fig:psm_a}). Penyetelan RF memilih $m_{\text{try}}=16$ dengan CV F1 sebesar 0{,}8584 dan waktu latih 1{,}18 detik pada pengujian terpadu.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{artikel_a_psm_balance.png}
+\caption{Perbandingan nilai mutlak Standardized Mean Difference ($|\text{SMD}|$) pada 25 kovariat teratas sebelum dan sesudah PSM subclass pada data latih Artikel A.}
+\label{fig:psm_a}
+\end{figure}
+
+Tabel~\ref{tab:hasil_a} membandingkan replikasi Python pada 679 data uji terhadap Tabel 3 di~\cite{romero2025}. Replikasi kami meraih akurasi lebih tinggi (0{,}9028 vs 0{,}8790) dan ROC-AUC lebih tinggi (0{,}9569 vs 0{,}9350), sedangkan~\cite{romero2025} mencatat \textit{F1} (0{,}9040 vs 0{,}8619) dan \textit{recall} (0{,}8720 vs 0{,}8142) lebih tinggi. Dua perbedaan implementasi menjelaskan selisih itu: pertama,~\cite{romero2025} memakai paket R (\textit{MatchIt} dan \textit{randomForest}) dengan pemecahan acak yang berbeda; kedua, alur Python kami menghitung PSM hanya pada data latih 80\% agar tidak ada informasi data uji yang masuk ke tahap pencocokan.
+
+\begin{table}[!t]
+\centering
+\caption{Hasil Replikasi Artikel A vs Tabel 3 Romero \& Liao (2025)}
+\label{tab:hasil_a}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+\textbf{Sumber} & \textbf{Acc} & \textbf{AUC} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} \\
+\midrule
+Replikasi Python (679 uji) & \textbf{0{,}9028} & \textbf{0{,}9569} & 0{,}8619 & 0{,}8142 & 0{,}9156 \\
+Tabel 3 Paper~\cite{romero2025} & 0{,}8790 & 0{,}9350 & \textbf{0{,}9040} & \textbf{0{,}8720} & \textbf{0{,}9390} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Pada Artikel B, pembuangan dua baris tidak numerik menyisakan 12.962 observasi bersih. Data itu dibagi terstratifikasi 80:20 menjadi 10.369 data latih dan 2.593 data uji. Sesuai Tabel~\ref{tab:hasil_b} dan Gambar~\ref{fig:cm_b}, 5-fold CV memilih RBF ($C=10, \gamma=100$) untuk kedua tugas. Akurasinya menyamai publikasi aslinya dengan selisih di bawah 0{,}004 (\textit{Kingdom}: 0{,}9695 vs 0{,}9676; \textit{DNA-type}: 0{,}9981 vs 0{,}9942).
+
+\begin{table}[!t]
+\centering
+\caption{Hasil Replikasi SVM Artikel B vs Hallee \& Khomtchouk (2023)}
+\label{tab:hasil_b}
+\scriptsize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Tugas} & \textbf{Sumber} & \textbf{Prec} & \textbf{Rec} & \textbf{Macro-F1} & \textbf{Acc} & \textbf{AUC} \\
+\midrule
+Kingdom & Replikasi & \textbf{0{,}9697} & \textbf{0{,}9695} & 0{,}8911 & \textbf{0{,}9695} & \textbf{0{,}9882} \\
+(5 kelas) & Tabel 1~\cite{hallee2023} & 0{,}9676 & 0{,}9676 & \textbf{0{,}8936} & 0{,}9676 & 0{,}9406 \\
+\midrule
+DNA-type & Replikasi & \textbf{0{,}9981} & \textbf{0{,}9981} & \textbf{0{,}9955} & \textbf{0{,}9981} & \textbf{0{,}9998} \\
+(3 kelas) & Tabel 2~\cite{hallee2023} & 0{,}9942 & 0{,}9942 & 0{,}9866 & 0{,}9942 & 0{,}9887 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{artikel_b_confusion_matrix.png}
+\caption{Matriks konfusi replikasi SVM Artikel B pada 2.593 data uji Codon Usage untuk tugas DNA-type (kiri) dan Kingdom (kanan).}
+\label{fig:cm_b}
+\end{figure}
+
+\section{Metode}
+
+\subsection{Penyiapan Data, Pengodean, dan Bobot PSM}
+Seluruh eksperimen utama memakai 3.395 data mahasiswa UCI bersih~\cite{realinho2022} (\textit{Graduate} = 0 sebesar 62{,}7\%, \textit{Dropout} = 1 sebesar 37{,}3\%). Setelah lima fitur semester pertama yang redundan ($r \ge 0{,}80$), \textit{Nacionality}, dan empat fitur tidak signifikan pada uji Bonferroni ($p < 0{,}05$) dibuang, tersisa 25 variabel. Pemecahan terstratifikasi 80:20 (seed acak 42) membentuk 2.716 data latih dan 679 data uji (253 kasus putus studi). Seluruh pengode, penskala, bobot PSM, serta lipatan validasi silang hanya dipasang pada data latih.
+
+Sebanyak 14 fitur kategori diubah lewat \textit{one-hot encoding}, sedangkan fitur kontinu diskalakan ke rentang $[0, 1]$ memakai \textit{min-max scaling}. Pada data latih, regresi logistik memperkirakan skor propensi $e(x) = P(T=1 \mid X)$ untuk penerima beasiswa ($T=1$) atas 24 kovariat termasuk \textit{Inflation rate}. Data latih lalu dibagi ke $S=6$ subkelas kuantil berdasarkan kelompok perlakuan ($T=1$). Tiap baris latih menerima bobot \textit{Average Treatment Effect on the Treated} (ATT) pada Persamaan~\eqref{eq:psm}:
+\begin{equation}
+\label{eq:psm}
+w_i = \begin{cases}
+1, & \text{jika } T_i = 1, \\
+\dfrac{n_{1,s}}{n_{0,s}} \cdot \dfrac{N_0}{N_1}, & \text{jika } T_i = 0 \text{ dan } i \in s,
+\end{cases}
+\end{equation}
+dengan $n_{1,s}$ dan $n_{0,s}$ menyatakan cacah perlakuan serta kontrol di subkelas $s$, sementara $N_1$ dan $N_0$ adalah total keduanya pada data latih. Setelah bobot $w_i$ terbentuk, \textit{Inflation rate} dibuang sehingga tahap pemodelan memakai 24 prediktor.
+
+\subsection{Model Utama, Bobot Kelas, Ambang OOF, dan Soft Voting}
+Empat skenario berikut diuji pada 2.716 data latih dan 679 data uji yang sama dengan bobot sampel $w_i$:
+\begin{enumerate}
+    \item \textbf{Baseline RF (Artikel A):} Random Forest (500 pohon) disetel pada $m_{\text{try}} \in \{2,4,6,8,16\}$ melalui 5-fold CV berbasis \textit{F1 Dropout}.
+    \item \textbf{SVM (Prosedur Artikel B):} Pencarian kisi 5-fold CV atas \textit{kernel} linear ($C \in \{0{,}1; 1; 10; 100\}$) dan RBF ($C \in \{0{,}1; 1; 10; 100\}$, $\gamma \in \{\text{scale}, 0{,}001; 0{,}01; 0{,}1; 1\}$) dengan kalibrasi probabilitas Platt~\cite{platt1999}.
+    \item \textbf{Modifikasi 1 (Pembobotan Kelas Seimbang + Ambang OOF):} RF dan SVM dilatih ulang memakai pembobotan kelas seimbang. Pengaturan itu memperberat penalti salah tebak pada kelas minoritas. Kami lalu mengumpulkan probabilitas prediksi \textit{Out-of-Fold} (OOF) 5-fold pada data latih, lalu memilih ambang $\tau^* \in [0{,}20; 0{,}80]$ (langkah $0{,}01$) yang memaksimalkan \textit{F1 Dropout} OOF tanpa menyentuh data uji.
+    \item \textbf{Modifikasi 2 (Soft-Voting Ensemble RF+SVM):} Mengikuti gagasan~\cite{hallee2023}, \textit{RF Balanced} dan \textit{SVM Balanced} digabung lewat ensemble soft-voting berbobot sama yang merata-ratakan probabilitas keduanya ($0{,}5\,p_{\text{RF}} + 0{,}5\,p_{\text{SVM}}$), lalu diuji pada $\tau=0{,}50$ maupun $\tau^*_{\text{Ens}}$.
+\end{enumerate}
+
+\subsection{Kalibrasi Probabilitas, Kepentingan Fitur, dan Uji Statistik}
+Selain akurasi, presisi, \textit{recall}, \textit{F1 Dropout}, dan ROC-AUC~\cite{grandini2020}, kami mengukur urutan kelas timpang memakai PR-AUC~\cite{saito2015}, \textit{Log Loss}, galat kalibrasi 10-bin (ECE), dan \textit{Brier score}~\cite{brier1950} pada Persamaan~\eqref{eq:brier}:
+\begin{equation}
+\label{eq:brier}
+\text{Brier} = \frac{1}{N}\sum_{i=1}^{N}(\hat{p}_i - y_i)^2,
+\end{equation}
+dengan $\hat{p}_i$ sebagai probabilitas prediksi putus studi dan $y_i \in \{0,1\}$ sebagai label aktual. Kurva kalibrasi per desil membandingkan proporsi kejadian nyata terhadap rata-rata probabilitas prediksi. Pada \textit{RF Balanced}, nilai \textit{Gini importance} diagregasikan kembali ke 24 prediktor asli.
+
+Untuk menguji apakah selisih akurasi terhadap \textit{Baseline RF} pada 679 data uji yang sama bersifat bermakna, kami memakai uji McNemar eksak dua sisi~\cite{mcnemar1947,dietterich1998}. Uji itu menghitung probabilitas atas pasangan diskordan $(b, c)$ melalui Persamaan~\eqref{eq:mcnemar}:
+\begin{equation}
+\label{eq:mcnemar}
+p = 2 \sum_{k=0}^{\min(b,c)} \binom{b+c}{k} 0{,}5^{b+c}.
+\end{equation}
+Nilai $b$ menyatakan jumlah data uji yang benar ditebak \textit{Baseline RF} tetapi salah oleh pembanding, dan $c$ sebaliknya.
+
+\subsection{Uji Prediksi Dini, Subkelompok, dan Program Studi Terpisah}
+Untuk melihat batas keandalan model di luar satu pemecahan acak, kami menambah tiga uji ketahanan. Ketiganya tetap memakai alur PSM dan OOF yang sama:
+\begin{itemize}
+    \item \textbf{Horizon Prediksi Dini:} Pada indeks pemecahan 2.716/679 yang sama, kami menguji tiga tahap informasi: \textit{Tahap 0 (Saat Pendaftaran)} dengan 17 prediktor tanpa nilai semester 1 dan 2; \textit{Tahap 1 (Akhir Semester 1)} dengan tambahan enam variabel semester pertama (23 prediktor); serta \textit{Tahap 2 (Akhir Semester 2)} dengan 24 prediktor utama.
+    \item \textbf{Sensitivitas Subkelompok:} Pada 679 data uji, performa dirinci menurut status \textit{Scholarship holder} ($T=1$ vs $T=0$) dan jadwal kuliah (pagi vs malam).
+    \item \textbf{Program Studi Terpisah (\textit{Held-Out Courses}):} Empat program studi utuh (9238, 9147, 9254, 9085, total 1.001 baris atau 29{,}5\% dataset) dikeluarkan penuh dari pelatihan, pengodean, PSM, dan penyetelan OOF, lalu diuji secara gabungan maupun per program studi.
+\end{itemize}
+
+\section{Hasil Eksperimen Utama}
+
+\subsection{Performa Klasifikasi dan Uji Statistik}
+Tabel~\ref{tab:rekap_gabungan} merangkum delapan skenario pada 679 data uji (253 kasus putus studi), dilengkapi kurva ROC (Gambar~\ref{fig:roc_all}), grafik batang metrik (Gambar~\ref{fig:bar_all}), dan panel matriks konfusi (Gambar~\ref{fig:cm_all}). Pada kondisi awal, \textit{Baseline RF} ($m_{\text{try}}=16$) dan SVM Linear ($C=10$) mencatat hasil yang berimbang. \textit{Baseline RF} unggul tipis pada akurasi (0{,}9028 vs 0{,}8999) dan ROC-AUC (0{,}9569 vs 0{,}9525). Sebaliknya, SVM Linear melatih model lebih cepat (0{,}56 detik vs 1{,}18 detik) dan menangkap dua kasus tambahan (\textit{recall} 0{,}8221 vs 0{,}8142).
+
+\begin{table*}[!t]
+\centering
+\caption{Perbandingan Performa Seluruh Model pada 679 Data Uji Mahasiswa (253 Kasus Aktual Dropout)}
+\label{tab:rekap_gabungan}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+\textbf{Model / Skenario} & \textbf{Acc} & \textbf{AUC} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} & \textbf{TP} & \textbf{FN} & \textbf{Waktu (s)} & \textbf{Konfigurasi Terbaik} \\
+\midrule
+Baseline RF (Artikel A) & 0{,}9028 & \textbf{0{,}9569} & 0{,}8619 & 0{,}8142 & \textbf{0{,}9156} & 206 & 47 & 1{,}18 & 500 pohon, $m_{\text{try}}=16$ \\
+SVM (Artikel B) & 0{,}8999 & 0{,}9525 & 0{,}8595 & 0{,}8221 & 0{,}9004 & 208 & 45 & \textbf{0{,}56} & Linear ($C=10$) \\
+\midrule
+RF Balanced ($\tau=0{,}50$) & 0{,}8925 & 0{,}9536 & 0{,}8583 & \textbf{0{,}8735} & 0{,}8435 & \textbf{221} & \textbf{32} & 1{,}52 & Seimbang, $m_{\text{try}}=16$ \\
+\textbf{RF Balanced ($\tau^*=0{,}60$ OOF)} & \textbf{0{,}9043} & 0{,}9536 & \textbf{0{,}8682} & 0{,}8458 & 0{,}8917 & 214 & 39 & 1{,}52 & Seimbang, $m_{\text{try}}=16$, $\tau^*=0{,}60$ \\
+SVM Balanced ($\tau=0{,}50$) & 0{,}8925 & 0{,}9476 & 0{,}8554 & 0{,}8538 & 0{,}8571 & 216 & 37 & 1{,}76 & RBF ($C=100, \gamma=0{,}01$) \\
+SVM Balanced ($\tau^*=0{,}39$ OOF) & 0{,}8925 & 0{,}9476 & 0{,}8583 & \textbf{0{,}8735} & 0{,}8435 & \textbf{221} & \textbf{32} & 1{,}76 & RBF ($C=100, \gamma=0{,}01, \tau^*=0{,}39$) \\
+\midrule
+Ensemble RF+SVM ($\tau=0{,}50$) & 0{,}8984 & 0{,}9555 & 0{,}8628 & 0{,}8577 & 0{,}8680 & 217 & 36 & 3{,}04 & Soft Voting RF + SVM Balanced \\
+Ensemble RF+SVM ($\tau^*=0{,}48$ OOF) & 0{,}8969 & 0{,}9555 & 0{,}8622 & 0{,}8656 & 0{,}8588 & 219 & 34 & 3{,}04 & Soft Voting, $\tau^*=0{,}48$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\begin{minipage}[t]{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{roc_perbandingan.png}
+    \caption{Perbandingan kurva ROC dan nilai AUC pada 679 data uji.}
+    \label{fig:roc_all}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.50\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{perbandingan_metrik.png}
+    \caption{Perbandingan lima metrik utama antar model baseline, SVM, dan modifikasi.}
+    \label{fig:bar_all}
+\end{minipage}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{confusion_matrix_perbandingan.png}
+\caption{Panel matriks konfusi empat skenario utama pada 679 data uji.}
+\label{fig:cm_all}
+\end{figure}
+
+Pada Modifikasi 1, penerapan pembobotan kelas seimbang menggeser pilihan CV terbaik SVM dari linear ($C=10$) ke RBF ($C=100, \gamma=0{,}01$). Dengan ambang OOF $\tau^*=0{,}60$, \textit{RF Balanced} meraih akurasi tertinggi (0{,}9043) sekaligus \textit{F1 Dropout} tertinggi (0{,}8682). Untuk sensitivitas maksimal, \textit{RF Balanced} ($\tau=0{,}50$) dan \textit{SVM Balanced} ($\tau^*=0{,}39$) sama-sama mencapai \textit{recall} 0{,}8735. Keduanya memangkas kasus terlewat dari 47 menjadi 32 mahasiswa. Pada Modifikasi 2, \textit{Soft-Voting Ensemble} ($\tau=0{,}50$) menjaga \textit{F1} 0{,}8628, ROC-AUC 0{,}9555, \textit{recall} 0{,}8577, dan presisi 0{,}8680.
+
+Tabel~\ref{tab:mcnemar} menampilkan hasil uji McNemar eksak terhadap \textit{Baseline RF}. Seluruh nilai $p$ berada di atas 0{,}05 (antara 0{,}3604 hingga 1{,}0000). Hal ini terjadi karena penambahan \textit{True Positive} (lebih sedikit kasus putus studi yang terlewat) diimbangi oleh kenaikan kecil pada \textit{False Positive}, sehingga akurasi total tidak bergeser secara bermakna secara statistik.
+
+\begin{table}[!t]
+\centering
+\caption{Uji McNemar Eksak Dua Sisi terhadap Baseline RF}
+\label{tab:mcnemar}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Pembanding vs Baseline RF} & \textbf{Diskordan ($b/c$)} & \textbf{$p$-value} & \textbf{Signifikan} \\
+\midrule
+SVM (Artikel B) & 17 / 15 & 0{,}8601 & Tidak \\
+RF Balanced ($\tau^*=0{,}60$ OOF) & 8 / 9 & 1{,}0000 & Tidak \\
+SVM Balanced ($\tau^*=0{,}39$ OOF) & 25 / 18 & 0{,}3604 & Tidak \\
+Ensemble RF+SVM ($\tau^*=0{,}48$ OOF) & 20 / 16 & 0{,}6177 & Tidak \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Kalibrasi Probabilitas dan Kepentingan Fitur}
+Tabel~\ref{tab:kalibrasi} dan Gambar~\ref{fig:cal_curve} memperlihatkan perbedaan tajam antara daya pisah dan mutu kalibrasi probabilitas. \textit{Baseline RF} meraih PR-AUC tertinggi (0{,}9470), diikuti \textit{Ensemble} (0{,}9439) dan SVM Linear (0{,}9431). Sebaliknya, pada sisi kalibrasi, SVM Linear dengan penskalaan Platt meraih \textit{Brier score} terendah (0{,}0724), \textit{Log Loss} terendah (0{,}2481), serta ECE 10-bin terendah (0{,}0142). Pemberian pembobotan kelas seimbang pada RF justru memperburuk kalibrasi (Brier 0{,}0848, \textit{Log Loss} 0{,}2902, ECE 0{,}0917). Hal itu terjadi karena bobot kelas minoritas menggeser probabilitas prediksi ke atas di desil tengah. Pergeseran ke atas itulah yang menjelaskan mengapa penyetelan OOF menaikkan ambang optimal \textit{RF Balanced} ke $\tau^*=0{,}60$. \textit{Soft-Voting Ensemble} meredam distorsi ini (Brier 0{,}0771, ECE 0{,}0580).
+
+\begin{table}[!t]
+\centering
+\caption{Metrik Kalibrasi Probabilitas dan Ketimpangan Kelas pada 679 Data Uji}
+\label{tab:kalibrasi}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Model} & \textbf{PR-AUC} & \textbf{Brier} & \textbf{Log Loss} & \textbf{ECE (10-bin)} \\
+\midrule
+Baseline RF (Artikel A) & \textbf{0{,}9470} & 0{,}0737 & 0{,}2567 & 0{,}0517 \\
+SVM (Artikel B, Linear) & 0{,}9431 & \textbf{0{,}0724} & \textbf{0{,}2481} & \textbf{0{,}0142} \\
+RF Balanced ($\tau^*=0{,}60$) & 0{,}9408 & 0{,}0848 & 0{,}2902 & 0{,}0917 \\
+SVM Balanced ($\tau^*=0{,}39$) & 0{,}9322 & 0{,}0793 & 0{,}2697 & 0{,}0334 \\
+Ensemble RF+SVM ($\tau=0{,}50$) & 0{,}9439 & 0{,}0771 & 0{,}2664 & 0{,}0580 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{kalibrasi_probabilitas.png}
+\caption{Kurva kalibrasi probabilitas per desil pada 679 data uji mahasiswa.}
+\label{fig:cal_curve}
+\end{figure}
+
+Gambar~\ref{fig:feat_imp} menampilkan 15 prediktor asli teratas berdasarkan agregasi \textit{Gini importance} pada \textit{RF Balanced}. Lima fitur paling berpengaruh adalah \textit{Curricular units 2nd sem (approved)}, \textit{Curricular units 2nd sem (grade)}, \textit{Course}, \textit{Curricular units 2nd sem (evaluations)}, dan \textit{Admission grade}. Dominasi nilai semester kedua ini mendorong kami menguji seberapa jauh performa bertahan saat fitur semester kedua dilepas.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{feature_importance_top15.png}
+\caption{Lima belas fitur asli paling berpengaruh berdasarkan agregasi Gini importance dari RF Balanced.}
+\label{fig:feat_imp}
+\end{figure}
+
+\section{Uji Ketahanan Generalisasi dan Prediksi Dini}
+
+\subsection{Performa Lintas Horizon Prediksi Dini}
+Tabel~\ref{tab:early_pred} merinci performa model saat informasi akademik bertambah dari pendaftaran hingga semester kedua. Pada Tahap 0 (Saat Pendaftaran, 17 prediktor), daya pisah masih terbatas: \textit{Baseline RF} mencatat akurasi 0{,}7997, ROC-AUC 0{,}8590, dan \textit{recall} 0{,}6917 (Brier 0{,}1442), sedangkan SVM Linear meraih ROC-AUC 0{,}8616 dan \textit{recall} 0{,}6206. Pada tahap ini, penyetelan OOF menurunkan ambang \textit{Ensemble} menjadi $\tau^*=0{,}34$, sehingga \textit{recall} naik ke 0{,}8340 tetapi presisi turun ke 0{,}5845 dan akurasi turun ke 0{,}7172.
+
+Begitu hasil semester pertama masuk pada Tahap 1 (23 prediktor), performa melonjak tajam di semua model. \textit{Baseline RF} meraih akurasi 0{,}8984, ROC-AUC 0{,}9471, PR-AUC 0{,}9371, dan \textit{F1} 0{,}8559, hampir menyamai Tahap 2 (akurasi 0{,}9028, ROC-AUC 0{,}9569). \textit{Ensemble} pada Tahap 1 mencatat akurasi 0{,}8925, \textit{F1} 0{,}8554, dan \textit{recall} 0{,}8538.
+
+\begin{table*}[!t]
+\centering
+\caption{Performa Lintas Horizon Prediksi Dini pada 679 Data Uji Mahasiswa yang Sama}
+\label{tab:early_pred}
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+\textbf{Tahap Informasi (Prediktor)} & \textbf{Model} & \textbf{Acc} & \textbf{AUC} & \textbf{PR-AUC} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} & \textbf{Brier} \\
+\midrule
+Tahap 0: Saat Pendaftaran (17) & Baseline RF & \textbf{0{,}7997} & 0{,}8590 & 0{,}8173 & \textbf{0{,}7202} & 0{,}6917 & 0{,}7511 & 0{,}1442 \\
+ & SVM (Linear $C=10$) & 0{,}7923 & 0{,}8616 & 0{,}8121 & 0{,}6901 & 0{,}6206 & \textbf{0{,}7772} & \textbf{0{,}1441} \\
+ & RF Balanced (OOF $\tau^*=0{,}46$) & 0{,}7305 & 0{,}8572 & 0{,}8140 & 0{,}6924 & 0{,}8142 & 0{,}6023 & 0{,}1597 \\
+ & Ensemble RF+SVM (OOF $\tau^*=0{,}34$) & 0{,}7172 & \textbf{0{,}8617} & \textbf{0{,}8203} & 0{,}6873 & \textbf{0{,}8340} & 0{,}5845 & 0{,}1470 \\
+\midrule
+Tahap 1: Akhir Sem. 1 (23) & Baseline RF & \textbf{0{,}8984} & \textbf{0{,}9471} & \textbf{0{,}9371} & \textbf{0{,}8559} & 0{,}8103 & \textbf{0{,}9071} & 0{,}0818 \\
+ & SVM (Linear $C=10$) & 0{,}8910 & 0{,}9421 & 0{,}9294 & 0{,}8471 & 0{,}8103 & 0{,}8874 & \textbf{0{,}0817} \\
+ & RF Balanced (OOF $\tau^*=0{,}59$) & 0{,}8910 & 0{,}9430 & 0{,}9294 & 0{,}8496 & 0{,}8261 & 0{,}8745 & 0{,}0955 \\
+ & Ensemble RF+SVM (OOF $\tau^*=0{,}48$) & 0{,}8925 & 0{,}9425 & 0{,}9284 & 0{,}8554 & \textbf{0{,}8538} & 0{,}8571 & 0{,}0870 \\
+\midrule
+Tahap 2: Akhir Sem. 2 (24, Utama) & Baseline RF & 0{,}9028 & \textbf{0{,}9569} & \textbf{0{,}9470} & 0{,}8619 & 0{,}8142 & \textbf{0{,}9156} & 0{,}0737 \\
+ & SVM (Linear $C=10$) & 0{,}8999 & 0{,}9525 & 0{,}9431 & 0{,}8595 & 0{,}8221 & 0{,}9004 & \textbf{0{,}0724} \\
+ & RF Balanced (OOF $\tau^*=0{,}60$) & \textbf{0{,}9043} & 0{,}9536 & 0{,}9408 & \textbf{0{,}8682} & 0{,}8458 & 0{,}8917 & 0{,}0848 \\
+ & Ensemble RF+SVM (OOF $\tau^*=0{,}48$) & 0{,}8969 & 0{,}9555 & 0{,}9439 & 0{,}8622 & \textbf{0{,}8656} & 0{,}8588 & 0{,}0771 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Sensitivitas pada Subkelompok Beasiswa dan Jadwal Kuliah}
+Tabel~\ref{tab:subgroups} merinci hasil pada 679 data uji menurut status beasiswa dan jadwal kuliah. Pada penerima beasiswa ($n=181$), proporsi putus studi jauh lebih kecil (24 kasus, atau 13{,}3\%) dibanding non-beasiswa ($n=498$, 229 kasus, atau 46{,}0\%). Meski akurasi pada penerima beasiswa tampak tinggi (0{,}9282 hingga 0{,}9337), \textit{Baseline RF} dan \textit{RF Balanced} ($\tau^*=0{,}60$) hanya menangkap 14 dari 24 kasus (\textit{recall} 0{,}5833). \textit{SVM Balanced} ($\tau^*=0{,}39$) menangkap 16 dari 24 (\textit{recall} 0{,}6667, \textit{F1} 0{,}7273), dan \textit{Ensemble} menangkap 15 dari 24 (\textit{recall} 0{,}6250). Pada mahasiswa non-beasiswa, \textit{SVM Balanced} mencapai \textit{recall} 0{,}8952 (205 dari 229). Pada kelas malam ($n=82$, 38 kasus), \textit{RF Balanced} ($\tau^*=0{,}60$) meraih akurasi 0{,}9146 dan \textit{F1} 0{,}9041.
+
+\begin{table}[!t]
+\centering
+\caption{Sensitivitas Subkelompok pada 679 Data Uji Mahasiswa}
+\label{tab:subgroups}
+\scriptsize
+\setlength{\tabcolsep}{3.0pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+\textbf{Subkelompok ($n$, Dropout)} & \textbf{Model} & \textbf{Acc} & \textbf{F1} & \textbf{Rec} & \textbf{Prec} & \textbf{TP/FN} \\
+\midrule
+Beasiswa: Ya & Baseline RF & 0{,}9282 & 0{,}6829 & 0{,}5833 & 0{,}8235 & 14/10 \\
+($n=181$, $24$ drop.) & RF Balanced ($\tau^*=0{,}60$) & \textbf{0{,}9337} & 0{,}7000 & 0{,}5833 & \textbf{0{,}8750} & 14/10 \\
+ & SVM Balanced ($\tau^*=0{,}39$) & \textbf{0{,}9337} & \textbf{0{,}7273} & \textbf{0{,}6667} & 0{,}8000 & \textbf{16/8} \\
+ & Ensemble ($\tau=0{,}50$) & \textbf{0{,}9337} & 0{,}7143 & 0{,}6250 & 0{,}8333 & 15/9 \\
+\midrule
+Beasiswa: Tidak & Baseline RF & \textbf{0{,}8936} & 0{,}8787 & 0{,}8384 & \textbf{0{,}9231} & 192/37 \\
+($n=498$, $229$ drop.) & RF Balanced ($\tau^*=0{,}60$) & \textbf{0{,}8936} & \textbf{0{,}8830} & 0{,}8734 & 0{,}8929 & 200/29 \\
+ & SVM Balanced ($\tau^*=0{,}39$) & 0{,}8775 & 0{,}8705 & \textbf{0{,}8952} & 0{,}8471 & \textbf{205/24} \\
+ & Ensemble ($\tau=0{,}50$) & 0{,}8855 & 0{,}8764 & 0{,}8821 & 0{,}8707 & 202/27 \\
+\midrule
+Jadwal: Pagi & Baseline RF & \textbf{0{,}9028} & 0{,}8578 & 0{,}8140 & \textbf{0{,}9067} & 175/40 \\
+($n=597$, $215$ drop.) & RF Balanced ($\tau^*=0{,}60$) & \textbf{0{,}9028} & \textbf{0{,}8619} & 0{,}8419 & 0{,}8829 & 181/34 \\
+ & SVM Balanced ($\tau^*=0{,}39$) & 0{,}8945 & 0{,}8565 & \textbf{0{,}8744} & 0{,}8393 & \textbf{188/27} \\
+ & Ensemble ($\tau=0{,}50$) & 0{,}8978 & 0{,}8578 & 0{,}8558 & 0{,}8598 & 184/31 \\
+\midrule
+Jadwal: Malam & Baseline RF & 0{,}9024 & 0{,}8857 & 0{,}8158 & \textbf{0{,}9688} & 31/7 \\
+($n=82$, $38$ drop.) & RF Balanced ($\tau^*=0{,}60$) & \textbf{0{,}9146} & \textbf{0{,}9041} & \textbf{0{,}8684} & 0{,}9429 & \textbf{33/5} \\
+ & SVM Balanced ($\tau^*=0{,}39$) & 0{,}8780 & 0{,}8684 & \textbf{0{,}8684} & 0{,}8684 & \textbf{33/5} \\
+ & Ensemble ($\tau=0{,}50$) & 0{,}9024 & 0{,}8919 & \textbf{0{,}8684} & 0{,}9167 & \textbf{33/5} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\subsection{Generalisasi pada Program Studi Terpisah}
+Tabel~\ref{tab:heldout} melaporkan hasil ketika empat program studi utuh (9238, 9147, 9254, 9085; 1.001 baris dengan 346 kasus putus studi) dikeluarkan dari pelatihan, pengodean, PSM, dan penyetelan OOF. Secara gabungan pada keempat program studi baru tersebut, SVM Linear ($C=10$) meraih akurasi tertinggi (0{,}9151), \textit{F1} tertinggi (0{,}8780), dan \textit{Brier score} terendah (0{,}0713). \textit{Baseline RF} mencatat akurasi 0{,}9011 dan \textit{recall} 0{,}8931 (37 kasus terlewat). \textit{Soft-Voting Ensemble} ($\tau^*=0{,}46$) meraih ROC-AUC tertinggi (0{,}9593) dan \textit{recall} tertinggi (0{,}9220). Model itu menekan kasus terlewat dari 37 menjadi 27 mahasiswa, walau ambangnya yang lebih rendah menurunkan akurasi total ke 0{,}8841 akibat tambahan \textit{False Positive}. Pada rincian tiap program studi, \textit{Ensemble} selalu mencatat kasus terlewat paling sedikit. Sementara itu, Prodi 9085 memiliki ROC-AUC terendah di seluruh model (0{,}9367 hingga 0{,}9431).
+
+\begin{table}[!t]
+\centering
+\caption{Generalisasi ke Empat Program Studi Terpisah ($n_{\text{latih}}=2.394$, $n_{\text{uji}}=1.001$)}
+\label{tab:heldout}
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+\textbf{Cakupan ($n$, Dropout)} & \textbf{Model} & \textbf{Acc} & \textbf{AUC} & \textbf{F1} & \textbf{Rec} & \textbf{TP/FN} & \textbf{Brier} \\
+\midrule
+Gabungan 4 Prodi & Baseline RF & 0{,}9011 & 0{,}9588 & 0{,}8619 & 0{,}8931 & 309/37 & 0{,}0786 \\
+($n=1.001$, $346$ drop.) & SVM (Linear $C=10$) & \textbf{0{,}9151} & 0{,}9558 & \textbf{0{,}8780} & 0{,}8844 & 306/40 & \textbf{0{,}0713} \\
+ & RF Balanced ($\tau^*=0{,}65$) & 0{,}9021 & 0{,}9540 & 0{,}8631 & 0{,}8931 & 309/37 & 0{,}1097 \\
+ & Ensemble ($\tau^*=0{,}46$) & 0{,}8841 & \textbf{0{,}9593} & 0{,}8462 & \textbf{0{,}9220} & \textbf{319/27} & 0{,}0834 \\
+\midrule
+Prodi 9238 & Baseline RF & \textbf{0{,}9110} & 0{,}9580 & \textbf{0{,}7833} & 0{,}8393 & 47/9 & \textbf{0{,}0667} \\
+($n=292$, $56$ drop.) & RF Balanced ($\tau^*=0{,}65$) & \textbf{0{,}9110} & 0{,}9548 & \textbf{0{,}7833} & 0{,}8393 & 47/9 & 0{,}0951 \\
+ & Ensemble ($\tau^*=0{,}46$) & 0{,}8973 & \textbf{0{,}9610} & 0{,}7692 & \textbf{0{,}8929} & \textbf{50/6} & 0{,}0690 \\
+\midrule
+Prodi 9147 & Baseline RF & 0{,}8833 & 0{,}9634 & 0{,}8837 & 0{,}9344 & 114/8 & 0{,}0913 \\
+($n=257$, $122$ drop.) & RF Balanced ($\tau^*=0{,}65$) & \textbf{0{,}8872} & 0{,}9577 & \textbf{0{,}8880} & 0{,}9426 & 115/7 & 0{,}1297 \\
+ & Ensemble ($\tau^*=0{,}46$) & 0{,}8755 & \textbf{0{,}9659} & 0{,}8788 & \textbf{0{,}9508} & \textbf{116/6} & \textbf{0{,}0903} \\
+\midrule
+Prodi 9254 & Baseline RF & \textbf{0{,}9146} & \textbf{0{,}9659} & \textbf{0{,}9029} & 0{,}9186 & 79/7 & \textbf{0{,}0749} \\
+($n=199$, $86$ drop.) & RF Balanced ($\tau^*=0{,}65$) & 0{,}8995 & 0{,}9599 & 0{,}8864 & 0{,}9070 & 78/8 & 0{,}1011 \\
+ & Ensemble ($\tau^*=0{,}46$) & 0{,}8945 & 0{,}9607 & 0{,}8865 & \textbf{0{,}9535} & \textbf{82/4} & 0{,}0847 \\
+\midrule
+Prodi 9085 & Baseline RF & 0{,}8972 & \textbf{0{,}9431} & 0{,}8415 & 0{,}8415 & 69/13 & \textbf{0{,}0825} \\
+($n=253$, $82$ drop.) & RF Balanced ($\tau^*=0{,}65$) & \textbf{0{,}9091} & 0{,}9377 & \textbf{0{,}8571} & 0{,}8415 & 69/13 & 0{,}1133 \\
+ & Ensemble ($\tau^*=0{,}46$) & 0{,}8696 & 0{,}9367 & 0{,}8114 & \textbf{0{,}8659} & \textbf{71/11} & 0{,}0919 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\section{Diskusi}
+
+\subsection{Perbandingan dengan Studi Acuan}
+Transfer alur pencarian kisi SVM dari Artikel B~\cite{hallee2023} ke dataset mahasiswa Artikel A~\cite{romero2025} menghasilkan akurasi awal yang sebanding (0{,}8999 vs 0{,}9028) dengan waktu latih lebih singkat (0{,}56 detik vs 1{,}18 detik). Pada uji program studi terpisah, SVM Linear bahkan melampaui \textit{Baseline RF} dalam akurasi (0{,}9151 vs 0{,}9011) dan \textit{F1} (0{,}8780 vs 0{,}8619). Hasil ini masuk akal karena pemisah linear bekerja secara aditif atas indikator \textit{one-hot} dan nilai yang telah diskalakan, sehingga tidak terlalu peka terhadap kode program studi baru dibanding pemecahan pohon yang dalam. Namun karena seluruh model diuji pada satu skema praproses dan pembobotan PSM yang sama, perbandingan ini belum dapat memisahkan secara murni pengaruh keluarga algoritma dari pengaruh pengodean \textit{one-hot} dan penskalaan \textit{min-max}.
+
+Terhadap angka terpublikasi di~\cite{romero2025}, replikasi Python kami meraih akurasi dan ROC-AUC lebih tinggi (0{,}9028 vs 0{,}8790), tetapi \textit{recall} lebih rendah (0{,}8142 vs 0{,}8720). Perbedaan bahasa pemrograman (R \textit{MatchIt}/\textit{randomForest} vs Python Scikit-learn) dan pemecahan acak yang berbeda memengaruhi hasil itu. Penerapan PSM yang kami batasi hanya pada data latih juga membuat kedua pasang angka tersebut tidak dapat disetarakan mentah-mentah. Sebaliknya, pada Artikel B, replikasi SVM di Python menyamai akurasi asli \textit{Codon Usage} hingga selisih di bawah 0{,}004 pada kedua tugas.
+
+\subsection{Kalibrasi, Pemilihan Ambang, dan Asimetri Galat}
+Temuan penting lain dari penelitian ini adalah bahwa pembobotan kelas dan penyetelan ambang mengubah mutu probabilitas meski nilai ROC-AUC nyaris tetap. Di bawah bobot seimbang, ECE pada RF naik hampir dua kali lipat dari 0{,}0517 ke 0{,}0917. \textit{Brier score}-nya juga naik dari 0{,}0737 ke 0{,}0848, sejalan dengan temuan terdahulu tentang pohon acak tanpa kalibrasi tambahan~\cite{niculescu2005}. Sebaliknya, SVM Linear dengan penskalaan Platt menjaga ECE tetap di 0{,}0142 dan \textit{Brier score} di 0{,}0724. Jika kampus memakai probabilitas keluaran langsung untuk mengurutkan tingkat risiko mahasiswa, SVM Linear atau model yang dikalibrasi ulang lebih aman daripada \textit{RF Balanced} mentah.
+
+Hasil uji McNemar eksak ($p > 0{,}05$) juga tidak membuktikan bahwa semua model identik. Nilai $p$ tersebut menunjukkan bahwa penghematan 15 kasus putus studi yang terlewat pada 679 data uji disertai kenaikan \textit{False Positive} yang hampir sebanding. Karena itu, akurasi keseluruhan tetap berdekatan. Layak tidaknya kompromi itu bergantung pada kapasitas tim penasihat akademik dan bobot biaya antara mahasiswa berisiko yang terlewat dengan peringatan tambahan.
+
+\subsection{Generalisasi, Keterbatasan, dan Reproduksibilitas}
+Ada tiga keterbatasan utama yang membatasi kesimpulan kami. Pertama, seluruh 3.395 data berasal dari satu perguruan tinggi di Portugal~\cite{realinho2022}, sehingga aturan kurikulum, skala nilai, dan kebijakan beasiswa di kampus lain dapat menggeser distribusi fitur. Kedua, kerangka utama Artikel A memakai variabel semester kedua yang sudah mencerminkan kendala studi tahap lanjut. Uji Tahap 0 dan Tahap 1 membuktikan bahwa tanpa nilai semester sama sekali, akurasi turun ke 0{,}7997 (RF) dan ROC-AUC ke 0{,}8590, sementara masuknya nilai semester pertama memulihkan akurasi ke 0{,}8984. Artinya, prediksi sebelum ujian semester pertama memiliki ketidakpastian yang jauh lebih tinggi.
+
+Ketiga, analisis subkelompok menunjukkan bahwa akurasi agregat yang tinggi bisa menutupi rendahnya sensitivitas pada kelompok minoritas: pada penerima beasiswa (tingkat putus studi 13{,}3\%), \textit{Baseline RF} meraih akurasi 0{,}9282 tetapi hanya menangkap 58{,}33\% kasus. Keempat, perbandingan utama memakai satu pemecahan acak terstratifikasi 80:20 (seed acak 42) alih-alih pengulangan multi-seed. Karena itu, kami melengkapinya dengan uji McNemar dan uji program studi terpisah. Terakhir, walau PSM menyeimbangkan kovariat teramati di data latih ($|\text{SMD}|$ turun dari 0{,}1184 ke 0{,}0301), pencocokan observasional tetap tidak dapat menyingkirkan perancu tak terukur~\cite{austin2011}. Karena itu, hasil kami bersifat asosiasi prediktif dan bukan bukti kausal beasiswa. Seluruh eksperimen memakai seed acak 42 dan arsip UCI lokal agar dapat diulang penuh.
+
+\section{Kesimpulan}
+Penelitian ini mereplikasi alur \textit{Random Forest} dan PSM dari Romero dan Liao~\cite{romero2025} serta prosedur SVM dari Hallee dan Khomtchouk~\cite{hallee2023}. Keduanya lalu diuji pada 679 data uji mahasiswa yang sama bersama tiga uji ketahanan. \textit{Baseline RF} (akurasi 0{,}9028, ROC-AUC 0{,}9569) dan SVM Linear (akurasi 0{,}8999, ROC-AUC 0{,}9525) memberi daya pisah yang dekat, sementara SVM Linear menghasilkan kalibrasi probabilitas terbaik (Brier 0{,}0724, ECE 0{,}0142). Penambahan pembobotan kelas seimbang dan optimasi ambang OOF menaikkan \textit{F1 Dropout} ke 0{,}8682 pada \textit{RF Balanced} ($\tau^*=0{,}60$). Langkah itu juga menaikkan \textit{recall} dari 0{,}8142 ke 0{,}8735 pada \textit{RF Balanced} ($\tau=0{,}50$) dan \textit{SVM Balanced} ($\tau^*=0{,}39$), sehingga kasus terlewat turun dari 47 menjadi 32 tanpa selisih akurasi bermakna (McNemar $p > 0{,}05$). \textit{Soft-Voting Ensemble} ($\tau=0{,}50$) menjaga keseimbangan \textit{F1} (0{,}8628) dan ROC-AUC (0{,}9555), serta meraih \textit{recall} tertinggi (0{,}9220) pada empat program studi terpisah. Nilai guna di lapangan tetap bergantung pada waktu prediksi, proporsi subkelompok, serta biaya kesalahan masing-masing kampus.
+
+\section{Pekerjaan Lanjutan}
+Penelitian berikutnya perlu menguji model pada data lintas perguruan tinggi di luar Portugal untuk memeriksa validitas eksternal. Selain itu, menggabungkan penyetelan ambang berbasis biaya dengan kalibrasi pasca-latih (seperti regresi isotonik atau \textit{temperature scaling} yang dipasang khusus pada lipatan OOF data latih) berpeluang memulihkan mutu probabilitas pada \textit{RF Balanced}. Terakhir, kampus yang ingin memakai prediksi sejak awal pendaftaran sebaiknya menetapkan rasio biaya \textit{False Negative} terhadap \textit{False Positive} secara eksplisit sebelum memilih ambang batas operasional, bukan sekadar memaksimalkan \textit{F1}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

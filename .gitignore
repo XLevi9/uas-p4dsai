@@ -1,0 +1,30 @@
+# Markdown files except README.md
+*.md
+!README.md
+
+# Python scripts and caches (standalone .ipynb notebooks are tracked instead)
+*.py
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Archived, peer, and PPT-build asset folders
+punya-teman/
+trash/
+assets/
+
+# Unrelated slides, assignment spreadsheet, and Office lock/temp files
+PPT-Seminar-Proposal-Muhammad-Ichsan.pptx
+List Tugas Final MK Pemrograman Data Sains.xlsx
+~$*
+
+# LaTeX build artifacts
+paper_ieee/*.aux
+paper_ieee/*.bbl
+paper_ieee/*.blg
+paper_ieee/*.fdb_latexmk
+paper_ieee/*.fls
+paper_ieee/*.log
+paper_ieee/*.out
+paper_ieee/*.synctex.gz
+paper_ieee/*.toc

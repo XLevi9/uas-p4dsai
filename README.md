@@ -2,9 +2,19 @@
 
 *English version: Evaluating Random Forest, Support Vector Machine, and Probability Calibration for University Dropout Classification.*
 
-**Tim Penulis (Program Studi Magister Kecerdasan Buatan, FMIPA, Universitas Syiah Kuala):**
+**Kelompok 6 (Program Studi Magister Kecerdasan Buatan, FMIPA, Universitas Syiah Kuala):**
 - **Muhammad Ichsan** (NIM: `260820701100007`)
 - **Oky Askal** (NIM: `260820701100009`)
+
+## Link Repo Github 
+```powershell
+https://github.com/XLevi9/uas-p4dsai
+```
+
+## Link Presentasi Youtube
+```powershell
+https://www.youtube.com/watch?v=0BX9W9oJ6mM
+```
 
 ## Data artikel
 
